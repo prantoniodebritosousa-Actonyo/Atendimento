@@ -1305,7 +1305,7 @@ Retorne em JSON:
     }
   });
 
-  app.use("/api/{*splat}", (_req, res) => {
+  app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Rota de API não encontrada." });
   });
 
