@@ -1,0 +1,6 @@
+{
+  "name": "Atendimento SP — Encaminhamento Presencial",
+  "description": "Sistema de organização de atendimentos online, leitura automática de prints, busca de igrejas em São Paulo, cálculo de horários entre reuniões e contato direto via WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
