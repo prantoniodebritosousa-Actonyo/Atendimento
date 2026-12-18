@@ -84,7 +84,27 @@ export function resizeImageFileToDataUrl(file: Blob): Promise<string> {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", 0.84));
+      let dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+
+      // Keep payload safely under serverless body limits (e.g. Vercel 4.5MB)
+      if (dataUrl.length > 3_000_000) {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+      }
+      if (dataUrl.length > 3_000_000) {
+        const scale = 0.78;
+        const smallCanvas = document.createElement("canvas");
+        smallCanvas.width = Math.max(1, Math.round(width * scale));
+        smallCanvas.height = Math.max(1, Math.round(height * scale));
+        const sCtx = smallCanvas.getContext("2d");
+        if (sCtx) {
+          sCtx.fillStyle = "#ffffff";
+          sCtx.fillRect(0, 0, smallCanvas.width, smallCanvas.height);
+          sCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+          dataUrl = smallCanvas.toDataURL("image/jpeg", 0.62);
+        }
+      }
+
+      resolve(dataUrl);
     };
 
     img.src = objectUrl;

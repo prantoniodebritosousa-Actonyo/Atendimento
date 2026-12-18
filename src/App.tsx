@@ -334,24 +334,40 @@ export default function App() {
     };
   }, [applyIncomingWhatsAppEvents]);
 
-  // Real-time SSE stream for incoming WhatsApp webhook replies
+  // Real-time SSE stream + serverless polling fallback for incoming WhatsApp webhook replies
   useEffect(() => {
-    if (!isLoaded || typeof EventSource === "undefined") return;
-    const es = new EventSource("/api/whatsapp/stream");
-    es.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as IncomingWhatsAppEvent;
-        if (parsed && parsed.id) {
-          applyIncomingWhatsAppEvents([parsed]);
+    if (!isLoaded) return;
+    let es: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      es = new EventSource("/api/whatsapp/stream");
+      es.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as IncomingWhatsAppEvent;
+          if (parsed && parsed.id) {
+            applyIncomingWhatsAppEvents([parsed]);
+          }
+        } catch {
+          // ignore malformed SSE payloads
         }
-      } catch {
-        // ignore malformed SSE payloads
-      }
-    };
+      };
+    }
+
+    const pollTimer = cloudStatus.configured
+      ? window.setInterval(async () => {
+          const inboxRes = await safeFetchJson<{
+            messages?: IncomingWhatsAppEvent[];
+          }>("/api/whatsapp/inbox");
+          if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
+            applyIncomingWhatsAppEvents(inboxRes.data.messages);
+          }
+        }, 15000)
+      : undefined;
+
     return () => {
-      es.close();
+      es?.close();
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
     };
-  }, [isLoaded, applyIncomingWhatsAppEvents]);
+  }, [isLoaded, cloudStatus.configured, applyIncomingWhatsAppEvents]);
 
   const buildFreshAtendimento = useCallback(
     (params?: {

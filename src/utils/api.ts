@@ -66,11 +66,19 @@ export async function safeFetchJson<T>(
     const parsed = JSON.parse(trimmed) as T & { error?: string };
     return { ok: res.ok, status: res.status, data: parsed };
   } catch {
+    const fallbackError =
+      res.status === 413
+        ? "A imagem enviada ficou muito grande para o servidor. Tente enviar um print mais curto."
+        : res.status === 404
+          ? "Rota de API não encontrada no servidor (404). Verifique se o backend/Vercel API está implantado."
+          : res.status >= 500
+            ? `Erro interno no servidor (${res.status}). Verifique se GEMINI_API_KEY está configurada nas variáveis do servidor.`
+            : "Resposta inválida recebida do servidor. Tente novamente.";
     return {
       ok: false,
       status: res.status,
       data: {
-        error: "Resposta inválida recebida do servidor. Tente novamente.",
+        error: fallbackError,
       } as T & { error?: string },
     };
   }
