@@ -243,6 +243,11 @@ export default function App() {
   selectedIdRef.current = selectedId;
   const mobileShowDetailRef = useRef<boolean>(mobileShowDetail);
   mobileShowDetailRef.current = mobileShowDetail;
+  const activeWorkspaceViewRef = useRef<{
+    atendimentoId: string;
+    step: number;
+    mobileChannel: "person" | "pastor";
+  } | null>(null);
   const seenInboxIdsRef = useRef<Set<string>>(new Set());
   const inboxArmedRef = useRef(false);
   const isRefreshingInboxRef = useRef(false);
@@ -479,13 +484,27 @@ export default function App() {
                   "Pessoa Atendida",
               };
               const isNewMsg = !existing;
+              const isPageVisibleNow =
+                typeof document !== "undefined" &&
+                document.visibilityState === "visible";
+              const isDesktopNow =
+                typeof window !== "undefined" && window.innerWidth >= 1024;
+              const viewNow = activeWorkspaceViewRef.current;
+              const isViewingPersonChannel =
+                isPageVisibleNow &&
+                (isDesktopNow || mobileShowDetailRef.current) &&
+                viewNow?.atendimentoId === updatedItem.id &&
+                viewNow.step === 3 &&
+                (isDesktopNow || viewNow.mobileChannel === "person");
               updatedItem = {
                 ...updatedItem,
                 updatedAt: new Date().toISOString(),
                 personThread: mergeConversationThreads(currentThread, [msg]),
-                unreadPersonCount: isNewMsg
-                  ? (updatedItem.unreadPersonCount ?? 0) + 1
-                  : (updatedItem.unreadPersonCount ?? 0),
+                unreadPersonCount: isViewingPersonChannel
+                  ? 0
+                  : isNewMsg
+                    ? (updatedItem.unreadPersonCount ?? 0) + 1
+                    : (updatedItem.unreadPersonCount ?? 0),
                 status:
                   updatedItem.status === "Novo"
                     ? "Em Acolhimento"
@@ -536,13 +555,27 @@ export default function App() {
                   "Pastor",
               };
               const isNewMsg = !existing;
+              const isPageVisibleNow =
+                typeof document !== "undefined" &&
+                document.visibilityState === "visible";
+              const isDesktopNow =
+                typeof window !== "undefined" && window.innerWidth >= 1024;
+              const viewNow = activeWorkspaceViewRef.current;
+              const isViewingPastorChannel =
+                isPageVisibleNow &&
+                (isDesktopNow || mobileShowDetailRef.current) &&
+                viewNow?.atendimentoId === updatedItem.id &&
+                viewNow.step === 3 &&
+                (isDesktopNow || viewNow.mobileChannel === "pastor");
               updatedItem = {
                 ...updatedItem,
                 updatedAt: new Date().toISOString(),
                 pastorThread: mergeConversationThreads(currentThread, [msg]),
-                unreadPastorCount: isNewMsg
-                  ? (updatedItem.unreadPastorCount ?? 0) + 1
-                  : (updatedItem.unreadPastorCount ?? 0),
+                unreadPastorCount: isViewingPastorChannel
+                  ? 0
+                  : isNewMsg
+                    ? (updatedItem.unreadPastorCount ?? 0) + 1
+                    : (updatedItem.unreadPastorCount ?? 0),
               };
               itemChanged = true;
 
@@ -1187,10 +1220,11 @@ export default function App() {
     handleAnalyzeAndCreateFromImage,
   ]);
 
-  const handleUpdateAtendimento = async (updated: Atendimento) => {
-    let safeRecord = updated;
-    setAtendimentos((prev) =>
-      prev.map((item) => {
+  const handleUpdateAtendimento = useCallback(
+    async (updated: Atendimento) => {
+      const currentList = atendimentosRef.current;
+      let safeRecord = updated;
+      const nextList = currentList.map((item) => {
         if (item.id !== updated.id) return item;
         // Merge threads so concurrent webhook replies/statuses are never overwritten by stale edits
         safeRecord = {
@@ -1205,11 +1239,25 @@ export default function App() {
           ),
         };
         return safeRecord;
-      })
-    );
-    await saveAtendimento(safeRecord);
-    scheduleCloudSync(safeRecord, 1500);
-  };
+      });
+      atendimentosRef.current = nextList;
+      setAtendimentos(nextList);
+      await saveAtendimento(safeRecord);
+      scheduleCloudSync(safeRecord, 1500);
+    },
+    [scheduleCloudSync]
+  );
+
+  const handleViewingChannelChange = useCallback(
+    (info: {
+      atendimentoId: string;
+      step: number;
+      mobileChannel: "person" | "pastor";
+    }) => {
+      activeWorkspaceViewRef.current = info;
+    },
+    []
+  );
 
   const handleDeleteAtendimento = async (id: string) => {
     const prevTimer = syncTimersRef.current.get(id);
@@ -1755,6 +1803,8 @@ export default function App() {
                 onRefreshInbox={() => refreshWhatsAppInbox({ full: true })}
                 onBackMobile={() => setMobileShowDetail(false)}
                 channelRequest={workspaceChannelRequest}
+                onViewingChannelChange={handleViewingChannelChange}
+                isMobileDetailOpen={isMobileDetailOpen}
               />
             ) : (
               <div className="wa-chat-bg flex flex-1 flex-col items-center justify-center p-8 text-center">

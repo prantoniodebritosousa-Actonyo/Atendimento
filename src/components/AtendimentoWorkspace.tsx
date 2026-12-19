@@ -90,6 +90,12 @@ interface AtendimentoWorkspaceProps {
   onRefreshInbox?: () => Promise<void>;
   onBackMobile: () => void;
   channelRequest?: { id: number; channel: ConversationChannel } | null;
+  onViewingChannelChange?: (info: {
+    atendimentoId: string;
+    step: WorkflowStep;
+    mobileChannel: ConversationChannel;
+  }) => void;
+  isMobileDetailOpen?: boolean;
 }
 
 const STEPS: Array<{
@@ -138,6 +144,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   onRefreshInbox,
   onBackMobile,
   channelRequest,
+  onViewingChannelChange,
+  isMobileDetailOpen = false,
 }) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
@@ -200,6 +208,64 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
       setMobileChannel(channelRequest.channel);
     }
   }, [channelRequest?.id, channelRequest?.channel]);
+
+  const isDesktopNow = () =>
+    typeof window !== "undefined" && window.innerWidth >= 1024;
+
+  useEffect(() => {
+    onViewingChannelChange?.({
+      atendimentoId: atendimento.id,
+      step: atendimento.activeStep,
+      mobileChannel,
+    });
+  }, [
+    atendimento.id,
+    atendimento.activeStep,
+    mobileChannel,
+    onViewingChannelChange,
+  ]);
+
+  // Automatically clear unread badges when the user reads the active conversation in Etapa 3
+  useEffect(() => {
+    if (atendimento.activeStep !== 3) return;
+
+    const clearVisibleUnread = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      const isDesktop = isDesktopNow();
+      if (!isDesktop && !isMobileDetailOpen) return;
+
+      const shouldClearPerson =
+        (isDesktop || mobileChannel === "person") &&
+        (atendimento.unreadPersonCount ?? 0) > 0;
+      const shouldClearPastor =
+        (isDesktop || mobileChannel === "pastor") &&
+        (atendimento.unreadPastorCount ?? 0) > 0;
+
+      if (shouldClearPerson || shouldClearPastor) {
+        onUpdate({
+          ...atendimento,
+          ...(shouldClearPerson ? { unreadPersonCount: 0 } : {}),
+          ...(shouldClearPastor ? { unreadPastorCount: 0 } : {}),
+        });
+      }
+    };
+
+    clearVisibleUnread();
+
+    document.addEventListener("visibilitychange", clearVisibleUnread);
+    window.addEventListener("focus", clearVisibleUnread);
+    window.addEventListener("resize", clearVisibleUnread);
+    return () => {
+      document.removeEventListener("visibilitychange", clearVisibleUnread);
+      window.removeEventListener("focus", clearVisibleUnread);
+      window.removeEventListener("resize", clearVisibleUnread);
+    };
+  }, [atendimento, isMobileDetailOpen, mobileChannel, onUpdate]);
 
   // Helper: combine location fields from Etapa 1
   const derivedLocationQuery = useMemo(() => {
