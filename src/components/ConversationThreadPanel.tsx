@@ -281,7 +281,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   const lastMessage = messages[messages.length - 1];
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3.5">
+    <div className="flex flex-col rounded-2xl border border-slate-200 bg-white p-3.5 sm:rounded-xl sm:p-5 space-y-3 sm:space-y-3.5">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
         <div className="min-w-0">
@@ -354,7 +354,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
           </div>
         </div>
 
-        <div className="custom-scrollbar max-h-60 min-h-[108px] space-y-2 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+        <div className="custom-scrollbar max-h-[42vh] min-h-[112px] space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:max-h-60 sm:rounded-lg">
           {messages.length === 0 ? (
             <div className="flex h-20 flex-col items-center justify-center text-center text-xs text-slate-500">
               <p>Nenhuma mensagem trocada neste atendimento ainda.</p>
@@ -509,10 +509,10 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
               }}
               placeholder={
                 channel === "person"
-                  ? "Cole aqui a resposta da pessoa ou cole (Ctrl+V) o print da conversa..."
-                  : "Cole aqui a resposta do pastor ou cole (Ctrl+V) a foto/print enviado por ele..."
+                  ? "Cole aqui a resposta da pessoa ou use Ler Print acima..."
+                  : "Cole aqui a resposta do pastor ou anexe a foto acima..."
               }
-              className="w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="w-full rounded-xl border border-blue-200 bg-white px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
             />
 
             {replyImageUrl && (
@@ -570,18 +570,18 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
       </div>
 
       {/* Composer Section */}
-      <div className="space-y-2 border-t border-slate-100 pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-slate-600">
+      <div className="space-y-2.5 border-t border-slate-100 pt-3">
+        <div className="space-y-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:space-y-0">
+          <span className="block text-[11px] font-semibold text-slate-600">
             Nova mensagem / Acompanhamento:
           </span>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:pb-0">
             {quickActions.map((act) => (
               <button
                 key={act.id}
                 type="button"
                 onClick={act.onClick}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 sm:min-h-0 sm:px-2 ${
                   act.variant === "blue"
                     ? "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
                     : "border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -594,7 +594,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={onSaveAsDefaultTemplate}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 sm:min-h-0 sm:px-2 ${
                 templateSavedFeedback
                   ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                   : "border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -616,15 +616,15 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
         </div>
 
         <textarea
-          rows={6}
+          rows={5}
           value={draftMessage}
           onChange={(e) => onDraftChange(e.target.value)}
           placeholder={
             channel === "person"
-              ? "Digite a mensagem de continuação para a pessoa ou clique em 1º Contato / + Endereço..."
-              : "Digite a mensagem de continuação para o pastor ou clique em Encaminhamento..."
+              ? "Digite a mensagem para a pessoa ou toque em 1º Contato / + Endereço..."
+              : "Digite a mensagem para o pastor ou toque em Encaminhamento..."
           }
-          className="custom-scrollbar w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+          className="custom-scrollbar w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
         />
 
         {sendError && (
@@ -641,44 +641,44 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
           </div>
         )}
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={!draftMessage.trim()}
-            onClick={handleCopyDraft}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                Copiada
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                Copiar
-              </>
-            )}
-          </button>
-
+        {/* Action Buttons: Full-width primary + evenly paired secondary buttons on mobile */}
+        <div className="grid grid-cols-2 gap-2 pt-0.5 sm:flex sm:flex-wrap sm:items-center">
           {cloudStatus.configured && recipientPhone.trim() ? (
             <>
               <button
                 type="button"
                 disabled={isSendingApi || !draftMessage.trim()}
                 onClick={handleSendViaCloudApi}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 active:scale-[0.98] disabled:opacity-50 sm:order-2 sm:min-h-0 sm:flex-1 sm:rounded-lg sm:py-2 whitespace-nowrap"
               >
                 {isSendingApi ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin sm:h-3.5 sm:w-3.5" />
                     Enviando...
                   </>
                 ) : (
                   <>
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     Enviar Direto (API)
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!draftMessage.trim()}
+                onClick={handleCopyDraft}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 sm:order-1 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    Copiada
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copiar
                   </>
                 )}
               </button>
@@ -693,7 +693,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
                       : "noopener noreferrer"
                   }
                   onClick={handleOpenWhatsAppBusiness}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200 sm:order-3 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                 >
                   <MessageCircle className="h-3.5 w-3.5" />
                   WA Business
@@ -711,29 +711,68 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
                     : "noopener noreferrer"
                 }
                 onClick={handleOpenWhatsAppBusiness}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap ${
+                className={`col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 active:scale-[0.98] sm:order-2 sm:min-h-0 sm:flex-1 sm:rounded-lg sm:py-2 whitespace-nowrap ${
                   !draftMessage.trim() ? "pointer-events-none opacity-50" : ""
                 }`}
               >
-                <MessageCircle className="h-3.5 w-3.5" />
+                <MessageCircle className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 {whatsAppLink.buttonLabel}
               </a>
 
               <button
                 type="button"
                 disabled={!draftMessage.trim()}
+                onClick={handleCopyDraft}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 sm:order-1 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    Copiada
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copiar
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!draftMessage.trim()}
                 onClick={handleRecordManualOutbound}
                 title="Registrar envio no histórico sem abrir o WhatsApp"
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50 sm:order-3 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
               >
                 <Check className="h-3.5 w-3.5 text-emerald-700" />
                 Só Registrar
               </button>
             </>
           ) : (
-            <span className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-medium text-slate-400">
-              {missingPhoneHint}
-            </span>
+            <>
+              <button
+                type="button"
+                disabled={!draftMessage.trim()}
+                onClick={handleCopyDraft}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    Copiada
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copiar
+                  </>
+                )}
+              </button>
+              <span className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-500 sm:min-h-0 sm:flex-1 sm:rounded-lg sm:text-xs">
+                {missingPhoneHint}
+              </span>
+            </>
           )}
         </div>
       </div>

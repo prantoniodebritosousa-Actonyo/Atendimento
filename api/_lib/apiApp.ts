@@ -964,6 +964,8 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
     res.json({
       configured: hasToken && hasPhoneId,
       webhookConfigured: hasVerifyToken,
+      hasAccessToken: hasToken,
+      hasPhoneNumberId: hasPhoneId,
     });
   });
 

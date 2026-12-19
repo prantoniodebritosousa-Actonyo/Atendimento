@@ -86,11 +86,16 @@ interface AtendimentoWorkspaceProps {
   onBackMobile: () => void;
 }
 
-const STEPS: Array<{ step: WorkflowStep; shortTitle: string; title: string }> = [
-  { step: 1, shortTitle: "1. Dados", title: "Dados & Localização" },
-  { step: 2, shortTitle: "2. Igreja", title: "Igreja Mais Próxima" },
-  { step: 3, shortTitle: "3. Mensagens", title: "Mensagens WhatsApp" },
-  { step: 4, shortTitle: "4. Relato", title: "Relato Oficial" },
+const STEPS: Array<{
+  step: WorkflowStep;
+  mobileTitle: string;
+  shortTitle: string;
+  title: string;
+}> = [
+  { step: 1, mobileTitle: "Dados", shortTitle: "1. Dados", title: "Dados & Localização" },
+  { step: 2, mobileTitle: "Igreja", shortTitle: "2. Igreja", title: "Igreja Mais Próxima" },
+  { step: 3, mobileTitle: "Msg", shortTitle: "3. Mensagens", title: "Mensagens WhatsApp" },
+  { step: 4, mobileTitle: "Relato", shortTitle: "4. Relato", title: "Relato Oficial" },
 ];
 
 function renderWhatsAppFormattedPreview(text: string): React.ReactNode {
@@ -132,6 +137,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   const [personTemplateKind, setPersonTemplateKind] = useState<
     "welcome" | "address"
   >("welcome");
+  const [mobileChannel, setMobileChannel] = useState<ConversationChannel>("person");
   const [savedTemplateKey, setSavedTemplateKey] = useState<
     "person" | "pastor" | null
   >(null);
@@ -158,6 +164,12 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     setConfirmDelete(false);
     setZoomImageUrl(null);
     setPersonTemplateKind("welcome");
+    setMobileChannel(
+      (atendimento.unreadPastorCount ?? 0) > 0 &&
+        (atendimento.unreadPersonCount ?? 0) === 0
+        ? "pastor"
+        : "person"
+    );
     setSavedTemplateKey(null);
     setManualSearchText(atendimento.searchQueryUsed ?? "");
     setShowFullDirectory(false);
@@ -608,22 +620,23 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
 
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50">
-      {/* Workspace Top Sub-Header */}
-      <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+      {/* Compact Workspace Top Sub-Header */}
+      <div className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 sm:px-6 sm:py-3 pt-safe">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onBackMobile}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 lg:hidden whitespace-nowrap"
+              aria-label="Voltar para lista"
+              className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 lg:hidden whitespace-nowrap"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Lista
+              <ArrowLeft className="h-4 w-4" />
+              <span className="hidden sm:inline">Lista</span>
             </button>
 
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">
+                <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">
                   {atendimento.personName.trim() || "Atendimento em Andamento"}
                 </h1>
                 {atendimento.personPhone.trim() && (
@@ -632,7 +645,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </span>
                 )}
               </div>
-              <p className="truncate text-xs text-slate-500">
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
                 {cityNeighborhoodDisplay || "Preencha os dados na Etapa 1"}
                 {atendimento.selectedChurch
                   ? ` · ${atendimento.selectedChurch.church}`
@@ -640,8 +653,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 {latestMessage && (
                   <button
                     type="button"
-                    onClick={() => applySyncedUpdates({ activeStep: 3 })}
-                    className="ml-1.5 text-blue-700 hover:underline"
+                    onClick={() => {
+                      setMobileChannel(latestMessage.channel);
+                      applySyncedUpdates({ activeStep: 3 });
+                    }}
+                    className="ml-1.5 hidden text-blue-700 hover:underline sm:inline"
                   >
                     · Última msg:{" "}
                     {latestMessage.direction === "inbound"
@@ -657,7 +673,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <select
               aria-label="Status do atendimento"
               value={atendimento.status}
@@ -666,7 +682,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   status: e.target.value as AtendimentoStatus,
                 })
               }
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+              className="min-h-[38px] max-w-[116px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:max-w-none sm:px-2.5 sm:py-1.5 sm:text-xs"
             >
               {ATENDIMENTO_STATUSES.map((st) => (
                 <option key={st} value={st}>
@@ -678,28 +694,30 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             <button
               type="button"
               onClick={onCreateFresh}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 whitespace-nowrap"
+              title="Limpar para Novo Atendimento"
+              aria-label="Limpar para Novo Atendimento"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 active:bg-blue-200 sm:min-h-0 sm:min-w-0 sm:px-3 sm:py-1.5 whitespace-nowrap"
             >
-              <Eraser className="h-3.5 w-3.5" />
-              Limpar para Novo Atendimento
+              <Eraser className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden md:inline">Limpar para Novo Atendimento</span>
             </button>
 
             {confirmDelete ? (
               <div className="flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1">
-                <span className="text-xs font-medium text-red-800">
+                <span className="hidden text-xs font-medium text-red-800 sm:inline">
                   Excluir?
                 </span>
                 <button
                   type="button"
                   onClick={() => onDelete(atendimento.id)}
-                  className="rounded bg-red-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-700"
+                  className="min-h-[30px] rounded bg-red-600 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-red-700 sm:min-h-0"
                 >
                   Sim
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded px-1.5 py-0.5 text-xs text-slate-600 hover:bg-white"
+                  className="min-h-[30px] rounded px-2 py-0.5 text-xs text-slate-600 hover:bg-white sm:min-h-0"
                 >
                   Não
                 </button>
@@ -708,7 +726,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:min-h-0 sm:min-w-0"
                 title="Excluir atendimento"
                 aria-label="Excluir atendimento"
               >
@@ -718,10 +736,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* 4-Step Progress Bar */}
+        {/* Single-Row 4-Step Segmented Progress Bar */}
         <nav
           aria-label="Etapas do atendimento"
-          className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="mt-2 grid grid-cols-4 gap-1 sm:mt-3 sm:gap-2"
         >
           {STEPS.map((item) => {
             const isActive = atendimento.activeStep === item.step;
@@ -731,32 +749,37 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 key={item.step}
                 type="button"
                 onClick={() => applySyncedUpdates({ activeStep: item.step })}
-                className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+                className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-center transition-colors active:scale-[0.98] sm:min-h-0 sm:justify-between sm:gap-2 sm:px-3 sm:py-2 sm:text-left ${
                   isActive
                     ? "border-blue-700 bg-blue-700 text-white"
                     : isDone
-                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50"
+                      ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-50"
                       : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                 }`}
               >
-                <span className="truncate text-xs font-semibold">
-                  <span className="sm:hidden">{item.shortTitle}</span>
+                <span className="truncate text-[11px] font-semibold sm:text-xs">
+                  <span className="sm:hidden">
+                    {item.step}. {item.mobileTitle}
+                  </span>
                   <span className="hidden sm:inline">
                     Etapa {item.step} · {item.title}
                   </span>
                 </span>
                 {item.step === 3 && totalUnreadReplies > 0 ? (
                   <span
-                    className={`shrink-0 text-[11px] font-bold tabular-nums whitespace-nowrap ${
+                    className={`shrink-0 text-[10px] font-bold tabular-nums whitespace-nowrap sm:text-[11px] ${
                       isActive ? "text-emerald-200" : "text-emerald-700"
                     }`}
                   >
-                    {totalUnreadReplies} nova{totalUnreadReplies > 1 ? "s" : ""}
+                    <span className="sm:hidden">({totalUnreadReplies})</span>
+                    <span className="hidden sm:inline">
+                      {totalUnreadReplies} nova{totalUnreadReplies > 1 ? "s" : ""}
+                    </span>
                   </span>
                 ) : (
                   isDone &&
                   !isActive && (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <CheckCircle2 className="hidden h-3.5 w-3.5 shrink-0 text-emerald-600 sm:block" />
                   )
                 )}
               </button>
@@ -766,28 +789,29 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
       </div>
 
       {/* Main Step Content */}
-      <div className="custom-scrollbar flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-4xl space-y-5">
+      <div className="custom-scrollbar flex-1 overflow-y-auto overscroll-contain p-3 sm:p-6 pb-safe">
+        <div className="mx-auto max-w-4xl space-y-4 sm:space-y-5 pb-6">
           {/* ================= ETAPA 1 ================= */}
           {atendimento.activeStep === 1 && (
-            <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:space-y-5 sm:rounded-xl sm:p-6">
+              <div className="flex flex-col gap-3 border-b border-slate-100 pb-3.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:pb-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Etapa 1 — Dados da Pessoa Atendida & Localização
+                    Etapa 1 — Dados & Localização
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Preencha manualmente ou leia automaticamente um print (Ctrl+V).
+                    Preencha manualmente ou leia um print da galeria.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={onOpenPrintModalForCurrent}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 active:bg-blue-200 sm:min-h-0 sm:w-auto sm:rounded-lg sm:border-slate-200 sm:bg-slate-50 sm:text-slate-800 sm:hover:bg-slate-100 whitespace-nowrap"
                 >
                   <ImageIcon className="h-4 w-4 text-blue-700" />
-                  Ler Print / Colar Ctrl+V
+                  <span className="sm:hidden">Ler Print da Galeria</span>
+                  <span className="hidden sm:inline">Ler Print / Colar Ctrl+V</span>
                 </button>
               </div>
 
@@ -840,25 +864,52 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </label>
                   <input
                     type="text"
+                    autoComplete="name"
                     value={atendimento.personName}
                     onChange={(e) =>
                       applySyncedUpdates({ personName: e.target.value })
                     }
                     placeholder="Ex.: Maria Aparecida Silva"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    WhatsApp da Pessoa
-                  </label>
-                  <div className="flex items-center overflow-hidden rounded-lg border border-slate-200 focus-within:border-blue-600">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700">
+                      WhatsApp da Pessoa
+                    </label>
+                    {atendimento.personPhone.replace(/\D/g, "").length >= 10 && (
+                      <div className="flex items-center gap-2.5 text-[11px] font-semibold">
+                        <a
+                          href={`tel:+55${atendimento.personPhone.replace(/\D/g, "")}`}
+                          className="inline-flex items-center gap-1 text-blue-700 hover:underline"
+                        >
+                          <Phone className="h-3 w-3" />
+                          Ligar
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileChannel("person");
+                            applySyncedUpdates({ activeStep: 3 });
+                          }}
+                          className="inline-flex items-center gap-1 text-emerald-700 hover:underline"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          Conversar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex min-h-[44px] items-center overflow-hidden rounded-xl border border-slate-200 focus-within:border-blue-600 sm:min-h-0 sm:rounded-lg">
                     <span className="border-r border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm font-medium text-slate-600 select-none">
                       +55
                     </span>
                     <input
                       type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
                       value={atendimento.personPhone}
                       onChange={(e) =>
                         applySyncedUpdates({
@@ -866,7 +917,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         })
                       }
                       placeholder="(14) 99999-9999"
-                      className="w-full px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums focus:outline-none"
+                      className="w-full px-3 py-2.5 font-mono text-base text-slate-900 tabular-nums focus:outline-none sm:text-sm"
                     />
                   </div>
                 </div>
@@ -883,7 +934,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       applySyncedUpdates({ personCity: e.target.value })
                     }
                     placeholder="Ex.: Bauru - SP, Itaí - SP, Jaú - SP"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                   />
                   <datalist id="bloco-bauru-cities">
                     {citySuggestions.map((city) => (
@@ -892,7 +943,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </datalist>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
                   <div className="col-span-2">
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       Bairro
@@ -906,7 +957,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         })
                       }
                       placeholder="Ex.: Centro, Vila Sta Terezinha"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                     />
                   </div>
                   <div>
@@ -915,12 +966,13 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     </label>
                     <input
                       type="text"
+                      inputMode="numeric"
                       value={atendimento.personCep}
                       onChange={(e) =>
                         applySyncedUpdates({ personCep: e.target.value })
                       }
                       placeholder="17000-000"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 px-2.5 py-2.5 font-mono text-base text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:px-3 sm:text-sm"
                     />
                   </div>
                 </div>
@@ -928,7 +980,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Endereço Completo ou Localização Colada (Rua, Número, Ponto de Referência)
+                  Endereço Completo ou Localização Colada
                 </label>
                 <input
                   type="text"
@@ -936,8 +988,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onChange={(e) =>
                     applySyncedUpdates({ personAddress: e.target.value })
                   }
-                  placeholder="Ex.: Rua Expedicionário, 1381 - Centro (ou cole a localização enviada pela pessoa)"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="Ex.: Rua Expedicionário, 1381 - Centro"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                 />
               </div>
 
@@ -951,8 +1003,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onChange={(e) =>
                     applySyncedUpdates({ initialSummary: e.target.value })
                   }
-                  placeholder="Descreva brevemente o pedido de oração, situação familiar, emocional, espiritual ou necessidade relatada..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="Descreva brevemente o pedido de oração, situação familiar, emocional ou espiritual..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:text-sm"
                 />
               </div>
 
@@ -966,9 +1018,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       searchQueryUsed: "",
                     });
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:w-auto sm:rounded-lg whitespace-nowrap"
                 >
-                  Buscar Igreja Mais Próxima (Etapa 2)
+                  Buscar Igreja Mais Próxima
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -978,15 +1030,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           {/* ================= ETAPA 2 ================= */}
           {atendimento.activeStep === 2 && (
             <section className="space-y-5">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:rounded-xl sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      Etapa 2 — Busca da Igreja Mais Próxima (Planilha Bloco Bauru)
+                      Etapa 2 — Igreja Mais Próxima
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Consulta exclusiva na base oficial ({directory.length}{" "}
-                      unidades). Prioriza a mesma cidade/bairro e indica a Sede Regional mais próxima quando necessário.
+                      Consulta exclusiva na planilha oficial ({directory.length} unidades).
                     </p>
                   </div>
                   <button
@@ -994,7 +1045,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     onClick={() => onOpenSettings("directory")}
                     className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
                   >
-                    Ver Planilha Completa
+                    Ver Planilha
                   </button>
                 </div>
 
@@ -1016,9 +1067,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       placeholder={
                         derivedLocationQuery
                           ? `Buscando por: ${derivedLocationQuery}`
-                          : "Digite Cidade, Bairro, CEP ou Endereço (ex.: Itaí, Vila Sta Terezinha, 17035-893)..."
+                          : "Cidade, Bairro, CEP ou Endereço..."
                       }
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-base text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                     />
                   </div>
                   {manualSearchText && (
@@ -1265,7 +1316,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                           </div>
 
                           {/* Card Quick Actions */}
-                          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
+                          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-col sm:items-stretch">
                             <button
                               type="button"
                               onClick={() =>
@@ -1275,7 +1326,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                                   matchReason
                                 )
                               }
-                              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                              className={`col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap ${
                                 isSelected
                                   ? "bg-emerald-700 text-white hover:bg-emerald-800"
                                   : "bg-blue-700 text-white hover:bg-blue-800"
@@ -1295,10 +1346,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                               href={mapsUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                             >
                               <ExternalLink className="h-3.5 w-3.5 text-blue-700" />
-                              Abrir Google Maps
+                              <span className="sm:hidden">Google Maps</span>
+                              <span className="hidden sm:inline">Abrir Google Maps</span>
                             </a>
 
                             <button
@@ -1310,17 +1362,18 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                                     `${entry.church}, ${entry.city}`
                                 )
                               }
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                             >
                               {copiedKey === `addr-${entry.id}` ? (
                                 <>
                                   <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                  Endereço Copiado
+                                  Copiado
                                 </>
                               ) : (
                                 <>
                                   <Copy className="h-3.5 w-3.5" />
-                                  Copiar Endereço
+                                  <span className="sm:hidden">Copiar</span>
+                                  <span className="hidden sm:inline">Copiar Endereço</span>
                                 </>
                               )}
                             </button>
@@ -1404,11 +1457,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 1 })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:rounded-lg"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   Voltar para Etapa 1
@@ -1416,9 +1469,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 3 })}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg"
                 >
-                  Avançar: Mensagens WhatsApp (Etapa 3)
+                  Avançar: Mensagens (Etapa 3)
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1493,8 +1546,55 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {/* Mobile-only Pessoa / Pastor Segmented Switcher */}
+              <div
+                role="tablist"
+                aria-label="Selecionar conversa"
+                className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 lg:hidden"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileChannel === "person"}
+                  onClick={() => setMobileChannel("person")}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                    mobileChannel === "person"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span className="truncate">Pessoa</span>
+                  {(atendimento.unreadPersonCount ?? 0) > 0 && (
+                    <span className="font-bold text-emerald-700 tabular-nums">
+                      ({atendimento.unreadPersonCount})
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileChannel === "pastor"}
+                  onClick={() => setMobileChannel("pastor")}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                    mobileChannel === "pastor"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span className="truncate">Pastor</span>
+                  {(atendimento.unreadPastorCount ?? 0) > 0 && (
+                    <span className="font-bold text-emerald-700 tabular-nums">
+                      ({atendimento.unreadPastorCount})
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
                 {/* Conversa 1: Pessoa Atendida */}
+                <div className={mobileChannel === "person" ? "block" : "hidden lg:block"}>
                 <ConversationThreadPanel
                   channel="person"
                   title="1. Conversa com a Pessoa Atendida"
@@ -1613,8 +1713,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onMarkRead={() => applySyncedUpdates({ unreadPersonCount: 0 })}
                   onZoomImage={(url) => setZoomImageUrl(url)}
                 />
+                </div>
 
                 {/* Conversa 2: Pastor Responsável */}
+                <div className={mobileChannel === "pastor" ? "block" : "hidden lg:block"}>
                 <ConversationThreadPanel
                   channel="pastor"
                   title="2. Conversa com o Pastor Responsável"
@@ -1759,13 +1861,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onMarkRead={() => applySyncedUpdates({ unreadPastorCount: 0 })}
                   onZoomImage={(url) => setZoomImageUrl(url)}
                 />
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 2 })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:rounded-lg"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   Voltar para Etapa 2
@@ -1773,9 +1876,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 4 })}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg"
                 >
-                  Avançar: Relato do Atendimento (Etapa 4)
+                  Avançar: Relato (Etapa 4)
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1948,7 +2051,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         })
                       }
                       placeholder="Cole aqui mensagens da conversa ou clique acima para importar as conversas da Etapa 3..."
-                      className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="custom-scrollbar w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
                     />
                   </div>
 
@@ -1967,7 +2070,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         })
                       }
                       placeholder="Resumo consolidado (se vazio, usa o motivo da Etapa 1)"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
                     />
                   </div>
 
@@ -2058,7 +2161,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                           atendimento.formattedWhatsappReport
                         )
                       }
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                     >
                       {copiedKey === "official-report" ? (
                         <>
@@ -2088,7 +2191,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       onClick={() =>
                         applySyncedUpdates({ status: "Concluído" })
                       }
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-3 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-semibold text-white hover:bg-emerald-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                     >
                       <MessageCircle className="h-4 w-4" />
                       {shareReportWhatsAppLink.buttonLabel}
@@ -2097,11 +2200,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 3 })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:rounded-lg"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   Voltar para Etapa 3
@@ -2113,10 +2216,13 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     applySyncedUpdates({ status: "Concluído" });
                     onCreateFresh();
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  Concluir e Limpar para Novo Atendimento
+                  <span className="sm:hidden">Concluir e Novo Atendimento</span>
+                  <span className="hidden sm:inline">
+                    Concluir e Limpar para Novo Atendimento
+                  </span>
                 </button>
               </div>
             </section>

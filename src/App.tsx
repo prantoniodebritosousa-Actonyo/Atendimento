@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Archive,
   CheckCircle2,
   Clipboard,
   FileSpreadsheet,
   ImagePlus,
+  List,
   Loader2,
   MessageSquarePlus,
   Phone,
@@ -784,16 +786,27 @@ export default function App() {
     ? `${sender.channelName.trim() || appModeTag} · ${formatPhoneDisplay(sender.senderWhatsapp)} (${appModeTag})`
     : `${sender.channelName.trim() || "Plantão Bloco Bauru"} · ${appModeTag}`;
 
+  const isMobileDetailOpen = Boolean(mobileShowDetail && selectedAtendimento);
+  const totalUnreadGlobal = atendimentos.reduce(
+    (sum, item) =>
+      sum + (item.unreadPersonCount ?? 0) + (item.unreadPastorCount ?? 0),
+    0
+  );
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900">
+      {/* Strict 3-Zone Top Bar (hidden on mobile detail view to maximize vertical workspace) */}
+      <header
+        className={`${
+          isMobileDetailOpen ? "hidden lg:flex" : "flex"
+        } h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3.5 sm:h-16 sm:gap-4 sm:px-6 pt-safe`}
+      >
         {/* Zone 1: Single-line Brand Title */}
-        <span className="text-base font-bold tracking-tight text-slate-900 sm:text-lg whitespace-nowrap shrink-0">
-          Acolhimento · Bloco Bauru
+        <span className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg whitespace-nowrap shrink-0">
+          Acolhimento <span className="text-blue-700">· Bloco Bauru</span>
         </span>
 
-        {/* Zone 2: Sender Indicator + Planilha + Backup */}
+        {/* Zone 2: Sender Indicator + Planilha + Backup (Desktop) */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
           <button
             type="button"
@@ -819,22 +832,16 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
+        {/* Zone 3: Primary Action */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => openSettings("whatsapp")}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 md:hidden whitespace-nowrap shrink-0"
-          >
-            WhatsApp de Envio
-          </button>
-          <button
-            type="button"
             onClick={handleCreateFreshAtendimento}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:px-4 whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
-            Novo Atendimento
+            <span className="sm:hidden">Novo</span>
+            <span className="hidden sm:inline">Novo Atendimento</span>
           </button>
         </div>
       </header>
@@ -933,11 +940,11 @@ export default function App() {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                  <div className="flex flex-col items-stretch justify-center gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                     <button
                       type="button"
                       onClick={handleCreateFreshAtendimento}
-                      className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] whitespace-nowrap"
                     >
                       <Plus className="h-4 w-4" />
                       Iniciar Novo Atendimento
@@ -948,19 +955,19 @@ export default function App() {
                         setOcrError(null);
                         setIsScreenshotModalOpen(true);
                       }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap"
                     >
                       <ImagePlus className="h-4 w-4 text-blue-700" />
-                      Preencher por Print (Ctrl+V)
+                      Preencher por Print
                     </button>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-4 pt-3 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="hidden items-center gap-1.5 sm:inline-flex">
                       <Clipboard className="h-3.5 w-3.5" />
                       Ctrl+V lê prints automaticamente
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
                     <button
                       type="button"
                       onClick={() => openSettings("whatsapp")}
@@ -984,6 +991,85 @@ export default function App() {
             )}
           </div>
         </main>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (only on list/home view to preserve workspace height) */}
+      {isLoaded && !isMobileDetailOpen && (
+        <nav
+          aria-label="Navegação rápida"
+          className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden"
+        >
+          <div className="grid h-15 grid-cols-5 items-center">
+            <button
+              type="button"
+              onClick={() => setMobileShowDetail(false)}
+              className="relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-blue-700 active:bg-slate-50"
+            >
+              <div className="relative">
+                <List className="h-5 w-5" />
+                {totalUnreadGlobal > 0 && (
+                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                    {totalUnreadGlobal > 9 ? "9+" : totalUnreadGlobal}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-semibold tracking-tight">
+                Casos
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOcrError(null);
+                setIsScreenshotModalOpen(true);
+              }}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
+            >
+              <ImagePlus className="h-5 w-5 text-blue-700" />
+              <span className="text-[10px] font-medium tracking-tight">
+                Print
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettings("directory")}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
+            >
+              <FileSpreadsheet className="h-5 w-5" />
+              <span className="text-[10px] font-medium tracking-tight">
+                Planilha
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettings("whatsapp")}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-emerald-700"
+            >
+              <Phone
+                className={`h-5 w-5 ${
+                  cloudStatus.configured ? "text-emerald-600" : ""
+                }`}
+              />
+              <span className="text-[10px] font-medium tracking-tight">
+                WhatsApp
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettings("backup")}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
+            >
+              <Archive className="h-5 w-5" />
+              <span className="text-[10px] font-medium tracking-tight">
+                Backup
+              </span>
+            </button>
+          </div>
+        </nav>
       )}
 
       {/* Screenshot Upload / Paste Modal */}

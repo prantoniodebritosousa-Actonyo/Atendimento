@@ -196,20 +196,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
+      onClick={onClose}
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+      <div
+        className="animate-sheet-up flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl pb-safe sm:max-h-[90vh] sm:rounded-xl sm:pb-0 sm:shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden" aria-hidden="true" />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div>
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3.5 sm:items-center sm:px-6 sm:py-4">
+          <div className="min-w-0">
             <h2
               id="settings-modal-title"
-              className="text-lg font-semibold text-slate-900"
+              className="text-base font-semibold text-slate-900 sm:text-lg"
             >
-              Configurações — WhatsApp de Envio & Base Bloco Bauru
+              Configurações — WhatsApp & Base Bloco Bauru
             </h2>
             <p className="text-xs text-slate-500">
               Alterações no WhatsApp remetente são salvas automaticamente no navegador.
@@ -218,7 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:min-h-0 sm:min-w-0 sm:rounded-lg sm:p-2"
             aria-label="Fechar configurações"
           >
             <X className="h-5 w-5" />
@@ -226,11 +231,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex gap-2 overflow-x-auto border-b border-slate-200 bg-slate-50 px-6 pt-2.5">
+        <div className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50 px-4 pt-2 sm:gap-2 sm:px-6 sm:pt-2.5">
           <button
             type="button"
             onClick={() => setActiveTab("whatsapp")}
-            className={`border-b-2 px-3 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "whatsapp"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
@@ -241,7 +246,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab("templates")}
-            className={`border-b-2 px-3 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "templates"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
@@ -252,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`border-b-2 px-3 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "directory"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
@@ -263,7 +268,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab("backup")}
-            className={`border-b-2 px-3 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "backup"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
@@ -274,7 +279,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="custom-scrollbar flex-1 overflow-y-auto p-6">
+        <div className="custom-scrollbar flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {activeTab === "whatsapp" && (
             <div className="space-y-5">
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3">
@@ -314,7 +319,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       })
                     }
                     placeholder="Ex.: Plantão Acolhimento Bloco Bauru"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
                     Aparece nas mensagens pré-programadas e no Relato Oficial (Etapa 4).
@@ -325,12 +330,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Número de WhatsApp Remetente
                   </label>
-                  <div className="flex items-center overflow-hidden rounded-lg border border-slate-200 focus-within:border-blue-600">
+                  <div className="flex min-h-[44px] items-center overflow-hidden rounded-xl border border-slate-200 focus-within:border-blue-600 sm:min-h-0 sm:rounded-lg">
                     <span className="border-r border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm font-medium text-slate-600 select-none">
                       +55
                     </span>
                     <input
                       type="tel"
+                      inputMode="tel"
                       value={sender.senderWhatsapp}
                       onChange={(e) =>
                         onUpdateSenderConfig({
@@ -339,7 +345,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         })
                       }
                       placeholder="(14) 99999-9999"
-                      className="w-full px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums focus:outline-none"
+                      className="w-full px-3 py-2.5 font-mono text-base text-slate-900 tabular-nums focus:outline-none sm:text-sm"
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
@@ -436,9 +442,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <p className="text-[11px] leading-relaxed text-slate-600">
                   {cloudStatus.configured
-                    ? `Envio direto pela API ativo. Verificação do webhook (WHATSAPP_WEBHOOK_VERIFY_TOKEN): ${cloudStatus.webhookConfigured ? "configurada no servidor." : "ainda não encontrada em Settings > Secrets."}`
-                    : "Você já pode enviar pelo WhatsApp Business do aparelho/Web e registrar ou colar prints das respostas em cada atendimento. Para receber e responder diretamente aqui dentro sem abrir o WhatsApp Business, conecte seu número oficial na Meta Cloud API configurando WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID e WHATSAPP_WEBHOOK_VERIFY_TOKEN nas variáveis secretas do projeto (Settings > Secrets)."}
+                    ? `Envio direto pela API Meta ativo dentro do app. Verificação do webhook: ${cloudStatus.webhookConfigured ? "configurada." : "pendente."}`
+                    : "Para liberar o botão \"Enviar Direto (API)\" dentro de cada atendimento (sem abrir o WhatsApp Business externo), confirme que as 3 variáveis abaixo estão salvas no servidor (Vercel > Settings > Environment Variables) e faça um novo Redeploy:"}
                 </p>
+                {!cloudStatus.configured && (
+                  <div className="space-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px]">
+                    {[
+                      {
+                        label: "WHATSAPP_ACCESS_TOKEN",
+                        ok: Boolean(cloudStatus.hasAccessToken),
+                      },
+                      {
+                        label: "WHATSAPP_PHONE_NUMBER_ID",
+                        ok: Boolean(cloudStatus.hasPhoneNumberId),
+                      },
+                      {
+                        label: "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+                        ok: Boolean(cloudStatus.webhookConfigured),
+                      },
+                    ].map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <code className="font-mono text-slate-700">
+                          {row.label}
+                        </code>
+                        <span
+                          className={
+                            row.ok
+                              ? "font-semibold text-emerald-700"
+                              : "font-semibold text-amber-700"
+                          }
+                        >
+                          {row.ok ? "OK" : "Faltando"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {typeof window !== "undefined" && (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
@@ -986,7 +1028,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={dirSearch}
                   onChange={(e) => setDirSearch(e.target.value)}
                   placeholder="Filtrar por cidade, bairro, região, igreja ou pastor..."
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-base text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-xs"
                 />
               </div>
 

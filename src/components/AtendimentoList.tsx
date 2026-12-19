@@ -98,7 +98,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   return (
     <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-[340px] xl:w-[370px] lg:shrink-0">
       {/* Header & Search */}
-      <div className="space-y-3 border-b border-slate-200 p-4">
+      <div className="space-y-2.5 border-b border-slate-200 px-3.5 py-3 sm:space-y-3 sm:p-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
@@ -113,15 +113,15 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
               type="button"
               onClick={onOpenScreenshotModal}
               title="Ler Print (Ctrl+V)"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:px-2.5 whitespace-nowrap shrink-0"
             >
-              <ImagePlus className="h-3.5 w-3.5 text-blue-700" />
+              <ImagePlus className="h-4 w-4 text-blue-700 sm:h-3.5 sm:w-3.5" />
               Print
             </button>
             <button
               type="button"
               onClick={onNewManual}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
               Novo
@@ -135,17 +135,17 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar nome, cidade, igreja ou mensagem..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+            placeholder="Buscar nome, cidade, igreja ou msg..."
+            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
           />
         </div>
 
-        {/* Status Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+        {/* Status Filter Tabs (single-row horizontal scroll on mobile) */}
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:flex-wrap sm:rounded-lg">
           <button
             type="button"
             onClick={() => onStatusFilterChange("Todos")}
-            className={`rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0 sm:rounded-md sm:px-2 sm:py-1 whitespace-nowrap shrink-0 ${
               statusFilter === "Todos"
                 ? "bg-white text-slate-900 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -158,7 +158,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
               key={status}
               type="button"
               onClick={() => onStatusFilterChange(status)}
-              className={`rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0 sm:rounded-md sm:px-2 sm:py-1 whitespace-nowrap shrink-0 ${
                 statusFilter === status
                   ? "bg-white text-slate-900 shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -177,10 +177,10 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
       </div>
 
       {/* Scrollable Isolated Cases */}
-      <div className="custom-scrollbar flex-1 divide-y divide-slate-100 overflow-y-auto">
+      <div className="custom-scrollbar flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain pb-24 lg:pb-0">
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-400">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-400">
               <User className="h-5 w-5" />
             </div>
             <p className="text-sm font-medium text-slate-900">
@@ -190,7 +190,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
             </p>
             <p className="mt-1 text-xs text-slate-500">
               {atendimentos.length === 0
-                ? "Inicie um novo atendimento manual ou cole um print com Ctrl+V."
+                ? "Inicie um novo atendimento ou leia um print da galeria."
                 : "Ajuste a busca ou o filtro acima."}
             </p>
             {atendimentos.length === 0 && (
@@ -198,9 +198,9 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                 <button
                   type="button"
                   onClick={onNewManual}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                   Novo Atendimento
                 </button>
               </div>
@@ -236,11 +236,11 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors ${
+                className={`flex min-h-[72px] w-full items-start gap-3 px-3.5 py-3.5 text-left transition-colors active:bg-slate-100 sm:px-4 ${
                   isSelected ? "bg-blue-50/70" : "bg-white hover:bg-slate-50"
                 }`}
               >
-                <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 sm:h-11 sm:w-11 sm:rounded-lg">
                   {item.screenshotDataUrl || item.reportScreenshotDataUrl ? (
                     <img
                       src={

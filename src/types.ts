@@ -83,6 +83,8 @@ export interface ConversationMessage {
 export interface WhatsAppCloudStatus {
   configured: boolean;
   webhookConfigured: boolean;
+  hasAccessToken?: boolean;
+  hasPhoneNumberId?: boolean;
 }
 
 export interface Atendimento {
