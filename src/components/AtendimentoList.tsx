@@ -1,10 +1,11 @@
 import React from "react";
-import { ImagePlus, Plus, Search, User } from "lucide-react";
+import { Bell, BellOff, ImagePlus, Plus, Search, User } from "lucide-react";
 import {
   ATENDIMENTO_STATUSES,
   type Atendimento,
   type AtendimentoStatus,
 } from "../types";
+import type { NotificationPermissionState } from "../utils/notifications";
 import { getLatestConversationMessage } from "../utils/whatsapp";
 
 interface AtendimentoListProps {
@@ -17,6 +18,9 @@ interface AtendimentoListProps {
   onStatusFilterChange: (status: AtendimentoStatus | "Todos") => void;
   onNewManual: () => void;
   onOpenScreenshotModal: () => void;
+  notificationsEnabled?: boolean;
+  notificationPermission?: NotificationPermissionState;
+  onToggleNotifications?: () => void;
 }
 
 function formatRowTime(iso: string): string {
@@ -49,7 +53,7 @@ function getInitials(name: string): string {
 function getShortStatusLabel(status: AtendimentoStatus): string {
   switch (status) {
     case "Em Acolhimento":
-      return "Acolhimento";
+      return "Atendimento";
     case "Igreja Definida":
       return "Igreja";
     case "Pastor Acionado":
@@ -69,6 +73,9 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   onStatusFilterChange,
   onNewManual,
   onOpenScreenshotModal,
+  notificationsEnabled = false,
+  notificationPermission = "default",
+  onToggleNotifications,
 }) => {
   const filtered = atendimentos.filter((item) => {
     if (statusFilter !== "Todos" && item.status !== statusFilter) return false;
@@ -95,16 +102,50 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
           <h2 className="text-sm font-semibold text-[#111b21]">
             Conversas ({atendimentos.length})
           </h2>
-          <button
-            type="button"
-            onClick={onNewManual}
-            title="Novo atendimento manual"
-            aria-label="Novo atendimento manual"
-            className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-2.5 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5 text-[#008069]" />
-            <span>Novo</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onToggleNotifications && (
+              <button
+                type="button"
+                onClick={onToggleNotifications}
+                title={
+                  notificationsEnabled
+                    ? "Notificações ativadas (toque para silenciar)"
+                    : notificationPermission === "denied"
+                      ? "Notificações bloqueadas no navegador"
+                      : "Ativar notificações de novas mensagens"
+                }
+                aria-label={
+                  notificationsEnabled
+                    ? "Desativar notificações"
+                    : "Ativar notificações"
+                }
+                className={`relative inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                  notificationsEnabled
+                    ? "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
+                    : "border-[#d1d7db] bg-white text-[#54656f] hover:bg-[#f0f2f5]"
+                }`}
+              >
+                {notificationsEnabled ? (
+                  <>
+                    <Bell className="h-4 w-4" />
+                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#25d366]" />
+                  </>
+                ) : (
+                  <BellOff className="h-4 w-4" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onNewManual}
+              title="Novo atendimento manual"
+              aria-label="Novo atendimento manual"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-2.5 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5 text-[#008069]" />
+              <span>Novo</span>
+            </button>
+          </div>
         </div>
 
         <div className="relative">

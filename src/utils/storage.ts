@@ -26,7 +26,7 @@ const LS_FALLBACK_ATENDIMENTOS = "bloco_bauru_atendimentos_v1";
 const LS_FALLBACK_DIRECTORY = "bloco_bauru_directory_v1";
 
 export const DEFAULT_SENDER_CONFIG: SenderConfig = {
-  channelName: "Plantão Acolhimento Bloco Bauru",
+  channelName: "Plantão Atendimento Bloco Bauru",
   senderWhatsapp: "",
   signature: "",
   whatsappAppMode: "business",

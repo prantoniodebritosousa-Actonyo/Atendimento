@@ -2,6 +2,8 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  Bell,
+  BellOff,
   Check,
   CheckCircle2,
   Cloud,
@@ -17,8 +19,10 @@ import {
   Save,
   Search,
   Send,
+  Smartphone,
   Trash2,
   Upload,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -48,6 +52,10 @@ import {
   formatPhoneMask,
   resolveEffectiveTemplates,
 } from "../utils/whatsapp";
+import type {
+  NotificationPermissionState,
+  NotificationPreferences,
+} from "../utils/notifications";
 
 export type SettingsModalTab =
   | "whatsapp"
@@ -77,6 +85,11 @@ interface SettingsModalProps {
   onCloudSignOut?: () => Promise<void>;
   onCloudSyncNow?: () => Promise<void>;
   onPruneOlderThan90Days?: () => Promise<void>;
+  notificationPrefs?: NotificationPreferences;
+  notificationPermission?: NotificationPermissionState;
+  onUpdateNotificationPrefs?: (next: NotificationPreferences) => void;
+  onToggleNotifications?: () => Promise<void> | void;
+  onTestNotification?: () => Promise<void> | void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -101,6 +114,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCloudSignOut,
   onCloudSyncNow,
   onPruneOlderThan90Days,
+  notificationPrefs,
+  notificationPermission = "default",
+  onUpdateNotificationPrefs,
+  onToggleNotifications,
+  onTestNotification,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
@@ -333,7 +351,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                   <p className="text-xs text-emerald-800">
                     {sender.channelName.trim() ||
-                      "Plantão Acolhimento Bloco Bauru"}{" "}
+                      "Plantão Atendimento Bloco Bauru"}{" "}
                     ·{" "}
                     <span className="font-mono tabular-nums">
                       {sender.senderWhatsapp.trim()
@@ -347,6 +365,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Salvo automático
                 </span>
               </div>
+
+              {notificationPrefs && onToggleNotifications && (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                          notificationPrefs.enabled
+                            ? "bg-[#e7fce3] text-[#008069]"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {notificationPrefs.enabled ? (
+                          <Bell className="h-4 w-4" />
+                        ) : (
+                          <BellOff className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">
+                          Notificações de novas mensagens
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          {notificationPermission === "denied"
+                            ? "Bloqueadas no navegador — libere nas configurações do aparelho."
+                            : notificationPermission === "unsupported"
+                              ? "Aviso por banner e som dentro do app."
+                              : notificationPrefs.enabled
+                                ? "Ativas para avisar assim que alguém responder."
+                                : "Toque para ativar alertas imediatos no celular ou PC."}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void onToggleNotifications()}
+                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        notificationPrefs.enabled
+                          ? "bg-[#008069] text-white hover:bg-[#016a57]"
+                          : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                      }`}
+                    >
+                      {notificationPrefs.enabled ? "Ativas" : "Ativar"}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
+                    {onUpdateNotificationPrefs && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateNotificationPrefs({
+                              ...notificationPrefs,
+                              soundEnabled: !notificationPrefs.soundEnabled,
+                            })
+                          }
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                            notificationPrefs.soundEnabled
+                              ? "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
+                              : "border-slate-200 bg-white text-slate-600"
+                          }`}
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                          Som {notificationPrefs.soundEnabled ? "ligado" : "desligado"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateNotificationPrefs({
+                              ...notificationPrefs,
+                              vibrationEnabled:
+                                !notificationPrefs.vibrationEnabled,
+                            })
+                          }
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                            notificationPrefs.vibrationEnabled
+                              ? "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
+                              : "border-slate-200 bg-white text-slate-600"
+                          }`}
+                        >
+                          <Smartphone className="h-3.5 w-3.5" />
+                          Vibração{" "}
+                          {notificationPrefs.vibrationEnabled ? "ligada" : "desligada"}
+                        </button>
+                      </>
+                    )}
+                    {onTestNotification && (
+                      <button
+                        type="button"
+                        onClick={() => void onTestNotification()}
+                        className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Bell className="h-3.5 w-3.5 text-[#008069]" />
+                        Testar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -362,7 +481,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         channelName: e.target.value,
                       })
                     }
-                    placeholder="Ex.: Plantão Acolhimento Bloco Bauru"
+                    placeholder="Ex.: Plantão Atendimento Bloco Bauru"
                     className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
@@ -461,7 +580,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       signature: e.target.value,
                     })
                   }
-                  placeholder="Ex.: Equipe de Acolhimento · Igreja Universal Bloco Bauru"
+                  placeholder="Ex.: Equipe de Atendimento · Igreja Universal Bloco Bauru"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>

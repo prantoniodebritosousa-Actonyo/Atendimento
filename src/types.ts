@@ -13,6 +13,10 @@ export const ATENDIMENTO_STATUSES: AtendimentoStatus[] = [
   "Concluído",
 ];
 
+export function getStatusDisplayLabel(status: AtendimentoStatus): string {
+  return status === "Em Acolhimento" ? "Em Atendimento" : status;
+}
+
 export type WorkflowStep = 1 | 2 | 3 | 4;
 
 export interface ChurchDirectoryEntry {

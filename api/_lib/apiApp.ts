@@ -50,6 +50,8 @@ export interface WhatsAppInboxEvent {
   timestamp: string;
   receivedAt: string;
   mediaType?: string;
+  mediaId?: string;
+  mediaMimeType?: string;
 }
 
 export interface WhatsAppStatusEvent {
@@ -559,7 +561,7 @@ export function createApiApp(): express.Express {
 
       const ai = getAiClient();
 
-      const prompt = `Analise este print de atendimento online (como cards do "Bot Universal", mensagens do WhatsApp ou formulários de acolhimento no Estado de São Paulo / Bloco Bauru).
+      const prompt = `Analise este print de atendimento online (como cards do "Bot Universal", mensagens do WhatsApp ou formulários de atendimento no Estado de São Paulo / Bloco Bauru).
 ATENÇÃO: O print pode conter apenas UM card/pessoa OU ser um print estendido/longo contendo VÁRIOS cards de atendimento em sequência.
 Extraia TODOS os cards de atendimento visíveis na imagem, na ordem de cima para baixo, sem misturar os dados de uma pessoa com outra.
 
@@ -758,7 +760,7 @@ Se algum campo não estiver visível em determinado card, retorne "".`;
         .filter(Boolean)
         .join("\n");
 
-      const prompt = `Você é um assistente de organização de atendimentos de acolhimento do Bloco Bauru (Igreja Universal).
+      const prompt = `Você é um assistente de organização de atendimentos do Bloco Bauru (Igreja Universal).
 Analise o material enviado (print da conversa e/ou texto bruto da conversa) junto com os dados já preenchidos do atendimento e organize um resumo claro, fiel e objetivo para o Relato Oficial do Atendimento.
 
 ${contextLines ? `Dados já preenchidos no atendimento:\n${contextLines}\n` : ""}
@@ -1147,6 +1149,12 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
     const hasToken = Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim());
     const hasPhoneId = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID?.trim());
     const hasVerifyToken = Boolean(getWhatsAppVerifyToken());
+    res.setHeader(
+      "Cache-Control",
+      "no-store, no-cache, must-revalidate, proxy-revalidate"
+    );
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.json({
       configured: hasToken && hasPhoneId,
       webhookConfigured: hasVerifyToken,
@@ -1281,21 +1289,132 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
     const statusSource = syncStatusesFromDisk();
     const statusItems = statusSource.slice(-200);
 
+    res.setHeader(
+      "Cache-Control",
+      "no-store, no-cache, must-revalidate, proxy-revalidate"
+    );
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.json({ messages: items, statuses: statusItems });
+  });
+
+  app.get("/api/whatsapp/media/:mediaId", async (req, res) => {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+    if (!token) {
+      res.status(503).json({
+        error: "WHATSAPP_ACCESS_TOKEN não configurado no servidor.",
+      });
+      return;
+    }
+
+    const mediaId = String(req.params.mediaId ?? "").trim();
+    if (!/^[\w-]{1,128}$/.test(mediaId)) {
+      res.status(400).json({ error: "Identificador de mídia inválido." });
+      return;
+    }
+
+    try {
+      const metaRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      if (!metaRes.ok) {
+        const errBody = await metaRes.text().catch(() => "");
+        console.error("Meta media lookup failed:", metaRes.status, errBody);
+        res.status(metaRes.status === 404 ? 404 : 502).json({
+          error: "Mídia indisponível ou expirada na Meta.",
+        });
+        return;
+      }
+
+      const metaJson = (await metaRes.json()) as {
+        url?: string;
+        mime_type?: string;
+        file_size?: number;
+      };
+
+      const downloadUrl = String(metaJson.url ?? "").trim();
+      const mimeType = String(metaJson.mime_type ?? "image/jpeg").trim();
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(downloadUrl);
+      } catch {
+        res.status(502).json({ error: "URL de mídia inválida retornada pela Meta." });
+        return;
+      }
+
+      const host = parsedUrl.hostname.toLowerCase();
+      const isAllowedMetaHost =
+        parsedUrl.protocol === "https:" &&
+        (host.endsWith(".fbsbx.com") ||
+          host.endsWith(".fbcdn.net") ||
+          host.endsWith(".facebook.com") ||
+          host.endsWith(".whatsapp.net"));
+
+      if (!isAllowedMetaHost) {
+        res.status(502).json({ error: "Host de mídia não autorizado." });
+        return;
+      }
+
+      const MAX_BYTES = 8 * 1024 * 1024;
+      if (typeof metaJson.file_size === "number" && metaJson.file_size > MAX_BYTES) {
+        res.status(413).json({ error: "Imagem excede o limite de 8 MB." });
+        return;
+      }
+
+      const allowedMime =
+        mimeType.startsWith("image/") ||
+        mimeType.startsWith("audio/") ||
+        mimeType.startsWith("video/") ||
+        mimeType === "application/pdf";
+      if (!allowedMime) {
+        res.status(415).json({ error: "Tipo de arquivo não suportado." });
+        return;
+      }
+
+      const fileRes = await fetch(downloadUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!fileRes.ok) {
+        res.status(502).json({ error: "Falha ao baixar imagem da Meta." });
+        return;
+      }
+
+      const arrayBuf = await fileRes.arrayBuffer();
+      if (arrayBuf.byteLength > MAX_BYTES) {
+        res.status(413).json({ error: "Imagem excede o limite de 8 MB." });
+        return;
+      }
+
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.send(Buffer.from(arrayBuf));
+    } catch (err) {
+      console.error("WhatsApp media proxy error:", err);
+      res.status(500).json({ error: "Erro ao carregar mídia do WhatsApp." });
+    }
   });
 
   app.get("/api/whatsapp/stream", (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders?.();
 
     if (process.env.VERCEL) {
-      res.write(": serverless-poll-mode\n\n");
+      res.write("event: mode\ndata: poll\n\n");
       res.end();
       return;
     }
 
+    res.write("event: mode\ndata: sse\n\n");
     sseClients.add(res);
     const heartbeat = setInterval(() => {
       try {
@@ -1485,6 +1604,8 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
 
             const msgType = String(msg.type ?? "text");
             let text = "";
+            let mediaId: string | undefined;
+            let mediaMimeType: string | undefined;
             if (msgType === "text") {
               text = String(
                 (msg.text as Record<string, unknown> | undefined)?.body ?? ""
@@ -1505,10 +1626,13 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
                 | undefined;
               text = String(btn?.title ?? list?.title ?? "").trim();
             } else if (msgType === "image") {
-              const caption = String(
-                (msg.image as Record<string, unknown> | undefined)?.caption ?? ""
-              ).trim();
-              text = caption ? `[Imagem] ${caption}` : "[Imagem recebida no WhatsApp]";
+              const imgObj = msg.image as Record<string, unknown> | undefined;
+              const caption = String(imgObj?.caption ?? "").trim();
+              const rawMediaId = String(imgObj?.id ?? "").trim();
+              const rawMime = String(imgObj?.mime_type ?? "").trim();
+              if (rawMediaId) mediaId = rawMediaId;
+              if (rawMime) mediaMimeType = rawMime;
+              text = caption ? caption : "[Imagem recebida]";
             } else if (msgType === "audio") {
               text = "[Áudio recebido no WhatsApp]";
             } else if (msgType === "video") {
@@ -1517,7 +1641,12 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               ).trim();
               text = caption ? `[Vídeo] ${caption}` : "[Vídeo recebido no WhatsApp]";
             } else if (msgType === "sticker") {
-              text = "[Figurinha recebida no WhatsApp]";
+              const stickerObj = msg.sticker as Record<string, unknown> | undefined;
+              const rawMediaId = String(stickerObj?.id ?? "").trim();
+              const rawMime = String(stickerObj?.mime_type ?? "").trim();
+              if (rawMediaId) mediaId = rawMediaId;
+              if (rawMime) mediaMimeType = rawMime;
+              text = "[Figurinha]";
             } else if (msgType === "location") {
               const loc = msg.location as Record<string, unknown> | undefined;
               const label = String(loc?.name ?? loc?.address ?? "").trim();
@@ -1556,6 +1685,8 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               timestamp: isoTs,
               receivedAt: new Date().toISOString(),
               mediaType: msgType,
+              ...(mediaId ? { mediaId } : {}),
+              ...(mediaMimeType ? { mediaMimeType } : {}),
             };
 
             inboxIds.add(id);

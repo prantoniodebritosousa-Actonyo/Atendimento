@@ -1,13 +1,14 @@
-import type {
-  Atendimento,
-  AtendimentoStatus,
-  ChurchDirectoryEntry,
-  ConversationMessage,
-  MessageDeliveryStatus,
-  MessageTemplates,
-  PastorOption,
-  SenderConfig,
-  WhatsAppAppMode,
+import {
+  getStatusDisplayLabel,
+  type Atendimento,
+  type AtendimentoStatus,
+  type ChurchDirectoryEntry,
+  type ConversationMessage,
+  type MessageDeliveryStatus,
+  type MessageTemplates,
+  type PastorOption,
+  type SenderConfig,
+  type WhatsAppAppMode,
 } from "../types";
 import { buildGoogleMapsUrl, resolvePastorContact } from "./blocoBauruSearch";
 
@@ -31,7 +32,7 @@ Qual horário fica melhor para você ir até lá hoje?`;
 
 export const DEFAULT_PASTOR_REFERRAL_TEMPLATE = `Olá, Pastor {pastor}, tudo bem com o senhor?
 
-Estamos encaminhando um atendimento de acolhimento do Bloco Bauru para a {igreja}:
+Estamos encaminhando um atendimento do Bloco Bauru para a {igreja}:
 
 👤 Pessoa Atendida: {nome}
 📱 WhatsApp: {whatsapp}
@@ -331,7 +332,7 @@ export function buildPersonWelcomeMessage(params: {
     cidade: cityLabel,
     atendente:
       params.senderConfig.channelName.trim() ||
-      "Plantão Acolhimento Bloco Bauru",
+      "Plantão Atendimento Bloco Bauru",
   });
 
   return appendSignature(body, params.senderConfig.signature);
@@ -603,10 +604,10 @@ export function buildOfficialWhatsappReport(params: {
     `Localidade: ${params.cityNeighborhood.trim() || params.church?.city || "Não informado"}`,
     `Igreja: ${churchLabel}`,
     `Pastor: ${pastorLabel}`,
-    `Status: ${params.status}`,
+    `Status: ${getStatusDisplayLabel(params.status)}`,
     ``,
     `*Resumo / Desfecho:*`,
-    params.summary.trim() || "Atendimento encaminhado pela equipe de acolhimento.",
+    params.summary.trim() || "Atendimento encaminhado pela equipe do Bloco Bauru.",
   ];
 
   const cleanPastorReport = params.pastorReport?.trim();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   Archive,
+  Bell,
   CheckCircle2,
   Clipboard,
   FileSpreadsheet,
@@ -72,6 +73,20 @@ import {
   mergeConversationThreads,
   phonesMatch,
 } from "./utils/whatsapp";
+import {
+  getNotificationPermission,
+  loadNotificationPrefs,
+  playMessageAlertChime,
+  registerNotificationServiceWorker,
+  requestBrowserNotificationPermission,
+  saveNotificationPrefs,
+  showSystemNotification,
+  triggerAlertVibration,
+  unlockNotificationAudio,
+  type IncomingAlertPayload,
+  type NotificationPermissionState,
+  type NotificationPreferences,
+} from "./utils/notifications";
 
 interface IncomingWhatsAppEvent {
   id: string;
@@ -81,6 +96,8 @@ interface IncomingWhatsAppEvent {
   timestamp: string;
   receivedAt: string;
   mediaType?: string;
+  mediaId?: string;
+  mediaMimeType?: string;
 }
 
 function isBlankAtendimento(item: Atendimento): boolean {
@@ -208,6 +225,31 @@ export default function App() {
     webhookConfigured: false,
   });
 
+  // Notifications & real-time incoming alert banner
+  const [notificationPrefs, setNotificationPrefs] =
+    useState<NotificationPreferences>(() => loadNotificationPrefs());
+  const [notificationPermission, setNotificationPermission] =
+    useState<NotificationPermissionState>(() => getNotificationPermission());
+  const [incomingBanner, setIncomingBanner] =
+    useState<IncomingAlertPayload | null>(null);
+  const [workspaceChannelRequest, setWorkspaceChannelRequest] = useState<{
+    id: number;
+    channel: "person" | "pastor";
+  } | null>(null);
+
+  const notificationPrefsRef = useRef<NotificationPreferences>(notificationPrefs);
+  notificationPrefsRef.current = notificationPrefs;
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const mobileShowDetailRef = useRef<boolean>(mobileShowDetail);
+  mobileShowDetailRef.current = mobileShowDetail;
+  const seenInboxIdsRef = useRef<Set<string>>(new Set());
+  const inboxArmedRef = useRef(false);
+  const isRefreshingInboxRef = useRef(false);
+  const lastInboxCursorRef = useRef<string>("");
+  const bannerTimerRef = useRef<number | undefined>(undefined);
+  const channelReqCounterRef = useRef(0);
+
   const directoryRef = useRef<ChurchDirectoryEntry[]>(directory);
   directoryRef.current = directory;
 
@@ -308,115 +350,272 @@ export default function App() {
     void performFullCloudSync(cloudUser);
   }, [isLoaded, cloudAuthReady, cloudUser, performFullCloudSync]);
 
+  const showIncomingBanner = useCallback((alert: IncomingAlertPayload) => {
+    setIncomingBanner(alert);
+    if (bannerTimerRef.current !== undefined) {
+      window.clearTimeout(bannerTimerRef.current);
+    }
+    bannerTimerRef.current = window.setTimeout(() => {
+      setIncomingBanner(null);
+      bannerTimerRef.current = undefined;
+    }, 6500);
+  }, []);
+
+  const dispatchIncomingAlerts = useCallback(
+    (alerts: IncomingAlertPayload[]) => {
+      if (!alerts.length) return;
+      const prefs = notificationPrefsRef.current;
+      const latest = alerts[alerts.length - 1];
+      const isPageVisible =
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible";
+
+      const isCurrentlyViewing =
+        isPageVisible &&
+        Boolean(latest.atendimentoId) &&
+        selectedIdRef.current === latest.atendimentoId &&
+        (window.innerWidth >= 1024 || mobileShowDetailRef.current);
+
+      if (!isCurrentlyViewing) {
+        showIncomingBanner(latest);
+      }
+
+      if (prefs.enabled) {
+        if (prefs.soundEnabled) {
+          playMessageAlertChime();
+        }
+        if (prefs.vibrationEnabled && (!isPageVisible || !isCurrentlyViewing)) {
+          triggerAlertVibration();
+        }
+        if (!isPageVisible || !isCurrentlyViewing) {
+          void showSystemNotification(latest, {
+            vibrate: prefs.vibrationEnabled,
+          });
+        }
+      }
+    },
+    [showIncomingBanner]
+  );
+
   const applyIncomingWhatsAppEvents = useCallback(
-    (events: IncomingWhatsAppEvent[]) => {
+    (events: IncomingWhatsAppEvent[], options?: { silent?: boolean }) => {
       if (!events.length) return;
+
+      // Track newest cursor timestamp for ultra-lightweight delta polling
+      let newestMs = lastInboxCursorRef.current
+        ? new Date(lastInboxCursorRef.current).getTime() || 0
+        : 0;
+      for (const evt of events) {
+        const ms = Math.max(
+          new Date(evt.receivedAt).getTime() || 0,
+          new Date(evt.timestamp).getTime() || 0
+        );
+        if (ms > newestMs) newestMs = ms;
+      }
+      if (newestMs > 0) {
+        // 15s overlap prevents clock-skew gaps while client dedupes by message id
+        lastInboxCursorRef.current = new Date(
+          Math.max(0, newestMs - 15000)
+        ).toISOString();
+      }
+
+      const allowAlerts = !options?.silent && inboxArmedRef.current;
+      const newAlerts: IncomingAlertPayload[] = [];
       const changedRecords: Atendimento[] = [];
+      const currentList = atendimentosRef.current;
+      const matchedEventIds = new Set<string>();
+      const newlySeenEventIds = new Set<string>();
 
-      setAtendimentos((prev) => {
-        let anyModified = false;
-        const nextList = prev.map((item) => {
-          let updatedItem = item;
-          let itemChanged = false;
+      const nextList = currentList.map((item) => {
+        let updatedItem = item;
+        let itemChanged = false;
 
-          const pastorPhone =
-            item.selectedPastorOverride?.phone ||
-            (item.selectedChurch
-              ? resolvePastorContact(item.selectedChurch, directoryRef.current)
-                  .phone
-              : "");
+        const pastorPhone =
+          item.selectedPastorOverride?.phone ||
+          (item.selectedChurch
+            ? resolvePastorContact(item.selectedChurch, directoryRef.current)
+                .phone
+            : "");
 
-          for (const evt of events) {
-            if (!evt.id || !evt.fromDigits || !evt.text) continue;
+        for (const evt of events) {
+          if (!evt.id || !evt.fromDigits || !evt.text) continue;
 
-            const isPersonMatch =
-              Boolean(item.personPhone.trim()) &&
-              phonesMatch(evt.fromDigits, item.personPhone);
-            const isPastorMatch =
-              !isPersonMatch &&
-              Boolean(pastorPhone.trim()) &&
-              phonesMatch(evt.fromDigits, pastorPhone);
+          const isPersonMatch =
+            Boolean(item.personPhone.trim()) &&
+            phonesMatch(evt.fromDigits, item.personPhone);
+          const isPastorMatch =
+            !isPersonMatch &&
+            Boolean(pastorPhone.trim()) &&
+            phonesMatch(evt.fromDigits, pastorPhone);
 
-            if (isPersonMatch) {
-              const currentThread = updatedItem.personThread ?? [];
-              const alreadySaved = currentThread.some(
-                (m) => m.wamid === evt.id || m.id === evt.id
-              );
-              if (!alreadySaved) {
-                const msg: ConversationMessage = {
+          if (!isPersonMatch && !isPastorMatch) continue;
+          matchedEventIds.add(evt.id);
+
+          const mediaUrl =
+            evt.mediaId &&
+            (evt.mediaType === "image" || evt.mediaType === "sticker")
+              ? `/api/whatsapp/media/${encodeURIComponent(evt.mediaId)}`
+              : undefined;
+
+          if (isPersonMatch) {
+            const currentThread = updatedItem.personThread ?? [];
+            const existing = currentThread.find(
+              (m) => m.wamid === evt.id || m.id === evt.id
+            );
+            if (!existing || (mediaUrl && !existing.imageDataUrl)) {
+              const msg: ConversationMessage = {
+                ...(existing ?? {}),
+                id: evt.id,
+                channel: "person",
+                direction: "inbound",
+                text: evt.text,
+                timestamp: evt.timestamp || evt.receivedAt,
+                deliveryMode: "cloud_api",
+                wamid: evt.id,
+                ...(mediaUrl ? { imageDataUrl: mediaUrl } : {}),
+                senderLabel:
+                  evt.contactName ||
+                  updatedItem.personName.trim() ||
+                  "Pessoa Atendida",
+              };
+              const isNewMsg = !existing;
+              updatedItem = {
+                ...updatedItem,
+                updatedAt: new Date().toISOString(),
+                personThread: mergeConversationThreads(currentThread, [msg]),
+                unreadPersonCount: isNewMsg
+                  ? (updatedItem.unreadPersonCount ?? 0) + 1
+                  : (updatedItem.unreadPersonCount ?? 0),
+                status:
+                  updatedItem.status === "Novo"
+                    ? "Em Acolhimento"
+                    : updatedItem.status,
+              };
+              itemChanged = true;
+
+              if (
+                allowAlerts &&
+                isNewMsg &&
+                !seenInboxIdsRef.current.has(evt.id) &&
+                !newlySeenEventIds.has(evt.id)
+              ) {
+                newlySeenEventIds.add(evt.id);
+                newAlerts.push({
                   id: evt.id,
-                  channel: "person",
-                  direction: "inbound",
-                  text: evt.text,
-                  timestamp: evt.timestamp || evt.receivedAt,
-                  deliveryMode: "cloud_api",
-                  wamid: evt.id,
-                  senderLabel:
-                    evt.contactName ||
+                  title:
                     updatedItem.personName.trim() ||
-                    "Pessoa Atendida",
-                };
-                updatedItem = {
-                  ...updatedItem,
-                  updatedAt: new Date().toISOString(),
-                  personThread: mergeConversationThreads(currentThread, [msg]),
-                  unreadPersonCount: (updatedItem.unreadPersonCount ?? 0) + 1,
-                  status:
-                    updatedItem.status === "Novo"
-                      ? "Em Acolhimento"
-                      : updatedItem.status,
-                };
-                itemChanged = true;
-              }
-            } else if (isPastorMatch) {
-              const currentThread = updatedItem.pastorThread ?? [];
-              const alreadySaved = currentThread.some(
-                (m) => m.wamid === evt.id || m.id === evt.id
-              );
-              if (!alreadySaved) {
-                const msg: ConversationMessage = {
-                  id: evt.id,
-                  channel: "pastor",
-                  direction: "inbound",
-                  text: evt.text,
-                  timestamp: evt.timestamp || evt.receivedAt,
-                  deliveryMode: "cloud_api",
-                  wamid: evt.id,
-                  senderLabel:
                     evt.contactName ||
+                    "Pessoa Atendida",
+                  body: evt.text,
+                  atendimentoId: updatedItem.id,
+                  channel: "person",
+                  fromDigits: evt.fromDigits,
+                  contactName: evt.contactName,
+                });
+              }
+            }
+          } else if (isPastorMatch) {
+            const currentThread = updatedItem.pastorThread ?? [];
+            const existing = currentThread.find(
+              (m) => m.wamid === evt.id || m.id === evt.id
+            );
+            if (!existing || (mediaUrl && !existing.imageDataUrl)) {
+              const msg: ConversationMessage = {
+                ...(existing ?? {}),
+                id: evt.id,
+                channel: "pastor",
+                direction: "inbound",
+                text: evt.text,
+                timestamp: evt.timestamp || evt.receivedAt,
+                deliveryMode: "cloud_api",
+                wamid: evt.id,
+                ...(mediaUrl ? { imageDataUrl: mediaUrl } : {}),
+                senderLabel:
+                  evt.contactName ||
+                  updatedItem.selectedPastorOverride?.name ||
+                  "Pastor",
+              };
+              const isNewMsg = !existing;
+              updatedItem = {
+                ...updatedItem,
+                updatedAt: new Date().toISOString(),
+                pastorThread: mergeConversationThreads(currentThread, [msg]),
+                unreadPastorCount: isNewMsg
+                  ? (updatedItem.unreadPastorCount ?? 0) + 1
+                  : (updatedItem.unreadPastorCount ?? 0),
+              };
+              itemChanged = true;
+
+              if (
+                allowAlerts &&
+                isNewMsg &&
+                !seenInboxIdsRef.current.has(evt.id) &&
+                !newlySeenEventIds.has(evt.id)
+              ) {
+                newlySeenEventIds.add(evt.id);
+                newAlerts.push({
+                  id: evt.id,
+                  title: `Pr. ${
                     updatedItem.selectedPastorOverride?.name ||
-                    "Pastor",
-                };
-                updatedItem = {
-                  ...updatedItem,
-                  updatedAt: new Date().toISOString(),
-                  pastorThread: mergeConversationThreads(currentThread, [msg]),
-                  unreadPastorCount: (updatedItem.unreadPastorCount ?? 0) + 1,
-                };
-                itemChanged = true;
+                    updatedItem.selectedChurch?.pastorName ||
+                    evt.contactName ||
+                    "Pastor"
+                  }`,
+                  body: evt.text,
+                  atendimentoId: updatedItem.id,
+                  channel: "pastor",
+                  fromDigits: evt.fromDigits,
+                  contactName: evt.contactName,
+                });
               }
             }
           }
+        }
 
-          if (itemChanged) {
-            anyModified = true;
-            changedRecords.push(updatedItem);
-            return updatedItem;
-          }
-          return item;
-        });
-
-        return anyModified ? nextList : prev;
+        if (itemChanged) {
+          changedRecords.push(updatedItem);
+          return updatedItem;
+        }
+        return item;
       });
 
+      // Notify even when a new person writes before a card is created
+      for (const evt of events) {
+        if (!evt.id || !evt.fromDigits || !evt.text) continue;
+        if (
+          allowAlerts &&
+          !matchedEventIds.has(evt.id) &&
+          !seenInboxIdsRef.current.has(evt.id) &&
+          !newlySeenEventIds.has(evt.id)
+        ) {
+          newlySeenEventIds.add(evt.id);
+          newAlerts.push({
+            id: evt.id,
+            title: evt.contactName
+              ? `Nova mensagem: ${evt.contactName}`
+              : `Nova mensagem (+${evt.fromDigits})`,
+            body: evt.text,
+            fromDigits: evt.fromDigits,
+            contactName: evt.contactName,
+          });
+        }
+        seenInboxIdsRef.current.add(evt.id);
+      }
+
       if (changedRecords.length > 0) {
+        atendimentosRef.current = nextList;
+        setAtendimentos(nextList);
         void saveAtendimentosBatch(changedRecords);
         for (const rec of changedRecords) {
           scheduleCloudSync(rec, 300);
         }
       }
+
+      if (newAlerts.length > 0) {
+        dispatchIncomingAlerts(newAlerts);
+      }
     },
-    [scheduleCloudSync]
+    [dispatchIncomingAlerts, scheduleCloudSync]
   );
 
   const applyWhatsAppStatusEvents = useCallback(
@@ -472,23 +671,26 @@ export default function App() {
         return { next, changed };
       };
 
-      setAtendimentos((prev) => {
-        let anyModified = false;
-        const nextList = prev.map((item) => {
-          const p = updateThread(item.personThread);
-          const pa = updateThread(item.pastorThread);
-          if (!p.changed && !pa.changed) return item;
-          anyModified = true;
-          const updated: Atendimento = {
-            ...item,
-            ...(p.changed ? { personThread: p.next } : {}),
-            ...(pa.changed ? { pastorThread: pa.next } : {}),
-          };
-          changedRecords.push(updated);
-          return updated;
-        });
-        return anyModified ? nextList : prev;
+      const currentList = atendimentosRef.current;
+      let anyModified = false;
+      const nextList = currentList.map((item) => {
+        const p = updateThread(item.personThread);
+        const pa = updateThread(item.pastorThread);
+        if (!p.changed && !pa.changed) return item;
+        anyModified = true;
+        const updated: Atendimento = {
+          ...item,
+          ...(p.changed ? { personThread: p.next } : {}),
+          ...(pa.changed ? { pastorThread: pa.next } : {}),
+        };
+        changedRecords.push(updated);
+        return updated;
       });
+
+      if (anyModified) {
+        atendimentosRef.current = nextList;
+        setAtendimentos(nextList);
+      }
 
       if (changedRecords.length > 0) {
         void saveAtendimentosBatch(changedRecords);
@@ -509,6 +711,7 @@ export default function App() {
       const syncedAtendimentos = data.atendimentos.map((item) =>
         syncNonCustomMessages(item, data.settings.senderConfig, loadedDir)
       );
+      atendimentosRef.current = syncedAtendimentos;
       setAtendimentos(syncedAtendimentos);
       setDirectory(loadedDir);
       setSettings(data.settings);
@@ -517,57 +720,120 @@ export default function App() {
       }
       setIsLoaded(true);
 
+      // Register SW quietly if browser permission is already granted
+      if (getNotificationPermission() === "granted") {
+        void registerNotificationServiceWorker();
+      }
+
       // Fetch WhatsApp Cloud status & persisted inbox replies / delivery statuses
       const [statusRes, inboxRes] = await Promise.all([
-        safeFetchJson<WhatsAppCloudStatus>("/api/whatsapp/status"),
+        safeFetchJson<WhatsAppCloudStatus>("/api/whatsapp/status", {
+          cache: "no-store",
+        }),
         safeFetchJson<{
           messages?: IncomingWhatsAppEvent[];
           statuses?: WhatsAppStatusEvent[];
-        }>("/api/whatsapp/inbox"),
+        }>("/api/whatsapp/inbox", { cache: "no-store" }),
       ]);
       if (!active) return;
       if (statusRes.ok && typeof statusRes.data.configured === "boolean") {
         setCloudStatus(statusRes.data);
       }
       if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
-        applyIncomingWhatsAppEvents(inboxRes.data.messages);
+        // Hydrate history silently so boot never spams old notifications
+        applyIncomingWhatsAppEvents(inboxRes.data.messages, { silent: true });
       }
       if (inboxRes.ok && Array.isArray(inboxRes.data.statuses)) {
         applyWhatsAppStatusEvents(inboxRes.data.statuses);
       }
+      inboxArmedRef.current = true;
     });
     return () => {
       active = false;
     };
   }, [applyIncomingWhatsAppEvents, applyWhatsAppStatusEvents]);
 
-  const refreshWhatsAppInbox = useCallback(async () => {
-    const inboxRes = await safeFetchJson<{
-      messages?: IncomingWhatsAppEvent[];
-      statuses?: WhatsAppStatusEvent[];
-    }>("/api/whatsapp/inbox");
-    if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
-      applyIncomingWhatsAppEvents(inboxRes.data.messages);
-    }
-    if (inboxRes.ok && Array.isArray(inboxRes.data.statuses)) {
-      applyWhatsAppStatusEvents(inboxRes.data.statuses);
-    }
-  }, [applyIncomingWhatsAppEvents, applyWhatsAppStatusEvents]);
+  const refreshWhatsAppInbox = useCallback(
+    async (options?: { full?: boolean }) => {
+      if (isRefreshingInboxRef.current) return;
+      isRefreshingInboxRef.current = true;
+      try {
+        const useSince = !options?.full && Boolean(lastInboxCursorRef.current);
+        const query = useSince
+          ? `?since=${encodeURIComponent(lastInboxCursorRef.current)}`
+          : "";
+        const inboxRes = await safeFetchJson<{
+          messages?: IncomingWhatsAppEvent[];
+          statuses?: WhatsAppStatusEvent[];
+        }>(`/api/whatsapp/inbox${query}`, {
+          cache: "no-store",
+          timeoutMs: 12000,
+        });
+        if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
+          applyIncomingWhatsAppEvents(inboxRes.data.messages);
+        }
+        if (inboxRes.ok && Array.isArray(inboxRes.data.statuses)) {
+          applyWhatsAppStatusEvents(inboxRes.data.statuses);
+        }
+      } finally {
+        isRefreshingInboxRef.current = false;
+      }
+    },
+    [applyIncomingWhatsAppEvents, applyWhatsAppStatusEvents]
+  );
 
-  // Real-time SSE stream + serverless polling fallback for incoming replies and delivery statuses
+  // Real-time SSE stream (<50ms) + fast 2s delta polling fallback + instant focus/visibility sync
   useEffect(() => {
     if (!isLoaded) return;
     let es: EventSource | null = null;
+    let mode: "unknown" | "sse" | "poll" = "unknown";
+    let pollTimer: number | undefined;
+
+    const schedulePolling = () => {
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
+      const isVisible =
+        typeof document === "undefined" ||
+        document.visibilityState === "visible";
+      // Fast 2s polling when visible (in serverless poll mode), 4s safety-net when SSE is live, 5s when hidden
+      const intervalMs = !isVisible ? 5000 : mode === "sse" ? 4000 : 2000;
+      pollTimer = window.setInterval(() => {
+        void refreshWhatsAppInbox();
+      }, intervalMs);
+    };
+
     if (typeof EventSource !== "undefined") {
       es = new EventSource("/api/whatsapp/stream");
+      es.addEventListener("mode", (ev) => {
+        const nextMode = String((ev as MessageEvent).data ?? "").trim();
+        if (nextMode === "poll") {
+          mode = "poll";
+          // Stop EventSource so Vercel serverless never wastes reconnect cycles
+          es?.close();
+          es = null;
+          schedulePolling();
+        } else if (nextMode === "sse") {
+          mode = "sse";
+          schedulePolling();
+        }
+      });
+      es.onopen = () => {
+        void refreshWhatsAppInbox();
+      };
       es.onmessage = (event) => {
         try {
           const parsed = JSON.parse(event.data) as Record<string, unknown>;
           if (!parsed) return;
-          if (parsed.eventType === "status" && typeof parsed.wamid === "string") {
-            applyWhatsAppStatusEvents([parsed as unknown as WhatsAppStatusEvent]);
+          if (
+            parsed.eventType === "status" &&
+            typeof parsed.wamid === "string"
+          ) {
+            applyWhatsAppStatusEvents([
+              parsed as unknown as WhatsAppStatusEvent,
+            ]);
           } else if (typeof parsed.id === "string") {
-            applyIncomingWhatsAppEvents([parsed as unknown as IncomingWhatsAppEvent]);
+            applyIncomingWhatsAppEvents([
+              parsed as unknown as IncomingWhatsAppEvent,
+            ]);
           }
         } catch {
           // ignore malformed SSE payloads
@@ -575,19 +841,31 @@ export default function App() {
       };
     }
 
-    const pollTimer = cloudStatus.configured
-      ? window.setInterval(() => {
-          void refreshWhatsAppInbox();
-        }, 8000)
-      : undefined;
+    schedulePolling();
+
+    const handleVisibilityChange = () => {
+      schedulePolling();
+      if (document.visibilityState === "visible") {
+        void refreshWhatsAppInbox();
+      }
+    };
+    const handleFocusOrOnline = () => {
+      void refreshWhatsAppInbox();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocusOrOnline);
+    window.addEventListener("online", handleFocusOrOnline);
 
     return () => {
       es?.close();
       if (pollTimer !== undefined) window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocusOrOnline);
+      window.removeEventListener("online", handleFocusOrOnline);
     };
   }, [
     isLoaded,
-    cloudStatus.configured,
     applyIncomingWhatsAppEvents,
     applyWhatsAppStatusEvents,
     refreshWhatsAppInbox,
@@ -1101,8 +1379,261 @@ export default function App() {
     0
   );
 
+  // Update browser tab title with live unread count
+  useEffect(() => {
+    document.title =
+      totalUnreadGlobal > 0
+        ? `(${totalUnreadGlobal}) Atendimento · Bloco Bauru`
+        : "Atendimento · Bloco Bauru";
+  }, [totalUnreadGlobal]);
+
+  const handleUpdateNotificationPrefs = useCallback(
+    (next: NotificationPreferences) => {
+      setNotificationPrefs(next);
+      saveNotificationPrefs(next);
+    },
+    []
+  );
+
+  const handleToggleNotificationsQuick = useCallback(async () => {
+    unlockNotificationAudio();
+    if (notificationPrefs.enabled && notificationPermission === "granted") {
+      handleUpdateNotificationPrefs({ ...notificationPrefs, enabled: false });
+      return;
+    }
+    const perm = await requestBrowserNotificationPermission();
+    setNotificationPermission(perm);
+    if (perm === "granted") {
+      const next: NotificationPreferences = {
+        ...notificationPrefs,
+        enabled: true,
+      };
+      handleUpdateNotificationPrefs(next);
+      if (next.soundEnabled) playMessageAlertChime();
+      showIncomingBanner({
+        id: `notif-on-${Date.now()}`,
+        title: "Notificações ativadas",
+        body: "Você será avisado assim que uma nova mensagem chegar.",
+      });
+    } else if (perm === "denied") {
+      openSettings("whatsapp");
+      showIncomingBanner({
+        id: `notif-denied-${Date.now()}`,
+        title: "Permissão bloqueada no navegador",
+        body: "Ative as notificações nas configurações do navegador/celular.",
+      });
+    } else {
+      // Fallback: enable in-app sound & banner even where OS Notification API is unsupported
+      const next: NotificationPreferences = {
+        ...notificationPrefs,
+        enabled: true,
+      };
+      handleUpdateNotificationPrefs(next);
+      if (next.soundEnabled) playMessageAlertChime();
+      showIncomingBanner({
+        id: `notif-inapp-${Date.now()}`,
+        title: "Alertas no app ativados",
+        body: "Você receberá banner e som assim que uma mensagem chegar.",
+      });
+    }
+  }, [
+    handleUpdateNotificationPrefs,
+    notificationPermission,
+    notificationPrefs,
+    showIncomingBanner,
+  ]);
+
+  const handleTestNotification = useCallback(async () => {
+    unlockNotificationAudio();
+    const perm = await requestBrowserNotificationPermission();
+    setNotificationPermission(perm);
+    if (notificationPrefs.soundEnabled) playMessageAlertChime();
+    if (notificationPrefs.vibrationEnabled) triggerAlertVibration();
+    if (perm === "granted") {
+      await showSystemNotification(
+        {
+          id: `test-${Date.now()}`,
+          title: "Teste · Atendimento Bloco Bauru",
+          body: "As notificações de novas mensagens estão funcionando!",
+        },
+        { vibrate: notificationPrefs.vibrationEnabled }
+      );
+    }
+    showIncomingBanner({
+      id: `test-banner-${Date.now()}`,
+      title: "Teste de notificação",
+      body:
+        perm === "granted"
+          ? "Notificação enviada ao aparelho com sucesso."
+          : "Alerta no app ativo. Permita notificações no navegador para avisos fora do app.",
+    });
+  }, [notificationPrefs, showIncomingBanner]);
+
+  const openAlertConversation = useCallback(
+    async (data: {
+      atendimentoId?: string | null;
+      channel?: "person" | "pastor" | null;
+      fromDigits?: string | null;
+      contactName?: string | null;
+    }) => {
+      setIncomingBanner(null);
+      if (data.atendimentoId) {
+        const target = atendimentosRef.current.find(
+          (a) => a.id === data.atendimentoId
+        );
+        if (target) {
+          setSelectedId(target.id);
+          setMobileShowDetail(true);
+          if (target.activeStep !== 3) {
+            const updated: Atendimento = {
+              ...target,
+              activeStep: 3,
+              updatedAt: new Date().toISOString(),
+            };
+            atendimentosRef.current = atendimentosRef.current.map((a) =>
+              a.id === updated.id ? updated : a
+            );
+            setAtendimentos(atendimentosRef.current);
+            void saveAtendimento(updated);
+          }
+          channelReqCounterRef.current += 1;
+          setWorkspaceChannelRequest({
+            id: channelReqCounterRef.current,
+            channel: data.channel === "pastor" ? "pastor" : "person",
+          });
+          return;
+        }
+      }
+      if (data.fromDigits) {
+        const formatted = formatPhoneMask(
+          data.fromDigits.startsWith("55") && data.fromDigits.length >= 12
+            ? data.fromDigits.slice(2)
+            : data.fromDigits
+        );
+        const rec = buildFreshAtendimento({
+          name: data.contactName ?? "",
+          phone: formatted,
+        });
+        rec.activeStep = 3;
+        const next = [rec, ...atendimentosRef.current];
+        atendimentosRef.current = next;
+        setAtendimentos(next);
+        setSelectedId(rec.id);
+        setMobileShowDetail(true);
+        await saveAtendimento(rec);
+        void refreshWhatsAppInbox({ full: true });
+      }
+    },
+    [buildFreshAtendimento, refreshWhatsAppInbox]
+  );
+
+  // Listen to notification click events from Service Worker & desktop Notification fallback
+  useEffect(() => {
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as Record<string, unknown> | undefined;
+      if (data?.type === "OPEN_ATENDIMENTO") {
+        void openAlertConversation({
+          atendimentoId:
+            typeof data.atendimentoId === "string" ? data.atendimentoId : null,
+          channel:
+            data.channel === "person" || data.channel === "pastor"
+              ? data.channel
+              : null,
+          fromDigits:
+            typeof data.fromDigits === "string" ? data.fromDigits : null,
+          contactName:
+            typeof data.contactName === "string" ? data.contactName : null,
+        });
+      }
+    };
+    const handleFallbackClick = (event: Event) => {
+      const detail = (event as CustomEvent).detail as
+        | Record<string, unknown>
+        | undefined;
+      if (!detail) return;
+      void openAlertConversation({
+        atendimentoId:
+          typeof detail.atendimentoId === "string"
+            ? detail.atendimentoId
+            : null,
+        channel:
+          detail.channel === "person" || detail.channel === "pastor"
+            ? detail.channel
+            : null,
+        fromDigits:
+          typeof detail.fromDigits === "string" ? detail.fromDigits : null,
+        contactName:
+          typeof detail.contactName === "string" ? detail.contactName : null,
+      });
+    };
+
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", handleSwMessage);
+    }
+    window.addEventListener(
+      "atendimento-notification-click",
+      handleFallbackClick
+    );
+    return () => {
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+      }
+      window.removeEventListener(
+        "atendimento-notification-click",
+        handleFallbackClick
+      );
+      if (bannerTimerRef.current !== undefined) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+    };
+  }, [openAlertConversation]);
+
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#f0f2f5] text-[#111b21]">
+      {/* Incoming Message Floating Notification Banner (tap to open exact chat) */}
+      {incomingBanner && (
+        <div className="fixed left-3 right-3 top-3 z-50 mx-auto flex max-w-md items-start gap-3 rounded-2xl border border-[#00a884]/30 bg-white/95 p-3 shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() =>
+              void openAlertConversation({
+                atendimentoId: incomingBanner.atendimentoId,
+                channel: incomingBanner.channel,
+                fromDigits: incomingBanner.fromDigits,
+                contactName: incomingBanner.contactName,
+              })
+            }
+            className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+          >
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e7fce3] text-[#008069]">
+              <Bell className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-bold text-[#111b21]">
+                {incomingBanner.title}
+              </p>
+              <p className="line-clamp-2 text-xs text-[#54656f]">
+                {incomingBanner.body}
+              </p>
+              {(incomingBanner.atendimentoId || incomingBanner.fromDigits) && (
+                <p className="mt-0.5 text-[11px] font-semibold text-[#008069]">
+                  {incomingBanner.atendimentoId
+                    ? "Toque para responder agora"
+                    : "Toque para abrir atendimento"}
+                </p>
+              )}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIncomingBanner(null)}
+            className="rounded-lg p-1 text-[#667781] hover:bg-[#f0f2f5]"
+            aria-label="Fechar notificação"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {/* Clean WhatsApp-Inspired Top Bar (hidden on mobile detail view to maximize vertical workspace) */}
       <header
         className={`${
@@ -1111,7 +1642,7 @@ export default function App() {
       >
         {/* Zone 1: Single-line Brand Title */}
         <span className="truncate text-base font-bold tracking-tight text-[#111b21] sm:text-lg whitespace-nowrap shrink-0">
-          Acolhimento <span className="text-[#008069]">· Bloco Bauru</span>
+          Atendimento <span className="text-[#008069]">· Bloco Bauru</span>
         </span>
 
         {/* Zone 2: Clean single-line links (Desktop) */}
@@ -1139,18 +1670,6 @@ export default function App() {
             Nuvem & Backup
           </button>
         </nav>
-
-        {/* Zone 3: Keep header clean (primary Enviar Print button lives in the center workspace) */}
-        <div className="flex items-center gap-2 shrink-0 md:hidden">
-          <button
-            type="button"
-            onClick={() => openSettings("whatsapp")}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#008069] hover:bg-[#e7fce3]"
-            aria-label="Configurações de WhatsApp"
-          >
-            <Phone className="h-4 w-4" />
-          </button>
-        </div>
       </header>
 
       {multiCardNotice && (
@@ -1204,6 +1723,9 @@ export default function App() {
                 setOcrError(null);
                 setIsScreenshotModalOpen(true);
               }}
+              notificationsEnabled={notificationPrefs.enabled}
+              notificationPermission={notificationPermission}
+              onToggleNotifications={() => void handleToggleNotificationsQuick()}
             />
           </div>
 
@@ -1230,8 +1752,9 @@ export default function App() {
                   setIsScreenshotModalOpen(true);
                 }}
                 onOpenSettings={openSettings}
-                onRefreshInbox={refreshWhatsAppInbox}
+                onRefreshInbox={() => refreshWhatsAppInbox({ full: true })}
                 onBackMobile={() => setMobileShowDetail(false)}
+                channelRequest={workspaceChannelRequest}
               />
             ) : (
               <div className="wa-chat-bg flex flex-1 flex-col items-center justify-center p-8 text-center">
@@ -1431,6 +1954,11 @@ export default function App() {
         onCloudSignOut={handleCloudSignOut}
         onCloudSyncNow={handleCloudSyncNow}
         onPruneOlderThan90Days={handlePruneOlderThan90Days}
+        notificationPrefs={notificationPrefs}
+        notificationPermission={notificationPermission}
+        onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+        onToggleNotifications={handleToggleNotificationsQuick}
+        onTestNotification={handleTestNotification}
       />
     </div>
   );

@@ -395,9 +395,9 @@ export const ConversationThreadPanel: React.FC<
   };
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl border border-[#d1d7db] bg-white shadow-xs">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white lg:rounded-2xl lg:border lg:border-[#d1d7db] lg:shadow-xs">
       {/* WhatsApp-style Chat Header */}
-      <div className="flex items-center justify-between gap-2 bg-[#f0f2f5] px-3.5 py-2.5 border-b border-[#e9edef]">
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e9edef] bg-[#f0f2f5] px-3 py-2 sm:px-3.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-sm font-semibold text-[#111b21]">
@@ -462,13 +462,13 @@ export const ConversationThreadPanel: React.FC<
 
       {/* Optional Pastor Selector */}
       {headerExtra && (
-        <div className="border-b border-[#e9edef] bg-white px-3.5 py-2">
+        <div className="shrink-0 border-b border-[#e9edef] bg-white px-3 py-1.5 sm:px-3.5">
           {headerExtra}
         </div>
       )}
 
-      {/* WhatsApp Wallpaper Chat History */}
-      <div className="wa-chat-bg custom-scrollbar max-h-[44vh] min-h-[180px] space-y-2 overflow-y-auto overscroll-contain px-3 py-3 sm:max-h-[340px] sm:px-4">
+      {/* WhatsApp Wallpaper Chat History (only this section scrolls) */}
+      <div className="wa-chat-bg custom-scrollbar flex-1 min-h-0 space-y-2 overflow-y-auto overscroll-contain px-3 py-2.5 sm:px-4">
         {messages.length === 0 ? (
           <div className="flex h-32 items-center justify-center">
             <div className="rounded-xl bg-white/90 px-4 py-2.5 text-center text-xs text-[#54656f] shadow-2xs">
@@ -588,7 +588,7 @@ export const ConversationThreadPanel: React.FC<
 
       {/* Collapsible Inbound Reply Recorder */}
       {isReplyBoxOpen && (
-        <div className="space-y-2 border-t border-[#d1d7db] bg-[#f7f8fa] px-3.5 py-3">
+        <div className="shrink-0 max-h-[44%] overflow-y-auto space-y-2 border-t border-[#d1d7db] bg-[#f7f8fa] px-3 py-2.5 sm:px-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#111b21]">
               Salvar resposta ({channel === "person" ? "Pessoa" : "Pastor"})
@@ -728,16 +728,16 @@ export const ConversationThreadPanel: React.FC<
         </div>
       )}
 
-      {/* WhatsApp-style Composer */}
-      <div className="space-y-2 border-t border-[#e9edef] bg-[#f0f2f5] px-3 py-2.5 sm:px-3.5">
+      {/* WhatsApp-style Composer (always pinned at bottom of screen) */}
+      <div className="shrink-0 space-y-1.5 border-t border-[#e9edef] bg-[#f0f2f5] px-2.5 py-2 pb-safe sm:px-3.5 sm:py-2.5">
         {/* Quick templates row */}
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto">
           {quickActions.map((act) => (
             <button
               key={act.id}
               type="button"
               onClick={act.onClick}
-              className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 act.variant === "blue"
                   ? "bg-[#e7fce3] text-[#008069] hover:bg-[#d1f7c8]"
                   : "bg-white text-[#54656f] hover:text-[#111b21]"
@@ -751,7 +751,7 @@ export const ConversationThreadPanel: React.FC<
             type="button"
             onClick={onSaveAsDefaultTemplate}
             title="Salvar texto atual como modelo padrão"
-            className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               templateSavedFeedback
                 ? "bg-[#e7fce3] text-[#008069]"
                 : "bg-white text-[#54656f] hover:text-[#111b21]"
@@ -772,15 +772,15 @@ export const ConversationThreadPanel: React.FC<
         </div>
 
         <textarea
-          rows={3}
+          rows={2}
           value={draftMessage}
           onChange={(e) => onDraftChange(e.target.value)}
           placeholder={
             channel === "person"
-              ? "Digite a mensagem para a pessoa..."
-              : "Digite a mensagem para o pastor..."
+              ? "Digite a mensagem..."
+              : "Digite para o pastor..."
           }
-          className="custom-scrollbar w-full rounded-xl bg-white px-3.5 py-2.5 text-base leading-relaxed text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-1 focus:ring-[#008069] sm:text-xs"
+          className="custom-scrollbar w-full resize-none rounded-xl bg-white px-3 py-2 text-base leading-snug text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-1 focus:ring-[#008069] sm:text-xs"
         />
 
         {cloudStatus.configured &&
