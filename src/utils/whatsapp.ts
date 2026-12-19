@@ -3,6 +3,7 @@ import type {
   AtendimentoStatus,
   ChurchDirectoryEntry,
   ConversationMessage,
+  MessageDeliveryStatus,
   MessageTemplates,
   PastorOption,
   SenderConfig,
@@ -551,7 +552,7 @@ export function extractPastorReferralTemplate(params: {
 }
 
 /**
- * Etapa 4 — Relato Oficial do Atendimento Padronizado para WhatsApp (*negrito*)
+ * Etapa 4 — Relato Oficial Padrão (resumido) com desfecho, relato do pastor e status da foto
  */
 export function buildOfficialWhatsappReport(params: {
   createdAt: string;
@@ -561,6 +562,8 @@ export function buildOfficialWhatsappReport(params: {
   church?: ChurchDirectoryEntry;
   selectedPastor?: PastorOption;
   summary: string;
+  pastorReport?: string;
+  hasPastorPhoto?: boolean;
   status: AtendimentoStatus;
   senderConfig: SenderConfig;
   directory?: ChurchDirectoryEntry[];
@@ -581,45 +584,123 @@ export function buildOfficialWhatsappReport(params: {
     : "Não informado";
 
   const churchLabel = params.church
-    ? `${params.church.church} (${params.church.type}) — Região ${params.church.region}`
-    : "Igreja ainda não selecionada";
+    ? `${params.church.church} (${params.church.city})`
+    : "Não definida";
 
   let pastorLabel = "Não definido";
   if (params.selectedPastor) {
-    const phonePart = params.selectedPastor.phone
-      ? ` — ${formatPhoneDisplay(params.selectedPastor.phone)}`
-      : "";
-    pastorLabel = `${params.selectedPastor.name} (${params.selectedPastor.role})${phonePart}`;
+    pastorLabel = params.selectedPastor.name;
   } else if (params.church) {
     const resolved = resolvePastorContact(params.church, params.directory);
-    const phonePart = resolved.phone
-      ? ` — ${formatPhoneDisplay(resolved.phone)}`
-      : "";
-    pastorLabel = `${resolved.pastorName}${phonePart}`;
+    pastorLabel = resolved.pastorName;
   }
 
-  const channelName =
-    params.senderConfig.channelName.trim() || "Plantão Acolhimento Bloco Bauru";
-  const senderPhone = params.senderConfig.senderWhatsapp.trim()
-    ? ` (${formatPhoneWithCountryCode(params.senderConfig.senderWhatsapp)})`
-    : "";
+  const lines = [
+    `*RELATO DE ATENDIMENTO · BLOCO BAURU*`,
+    ``,
+    `Data: ${dateFormatted}`,
+    `Pessoa: ${params.personName.trim() || "Não informado"} (${phoneText})`,
+    `Localidade: ${params.cityNeighborhood.trim() || params.church?.city || "Não informado"}`,
+    `Igreja: ${churchLabel}`,
+    `Pastor: ${pastorLabel}`,
+    `Status: ${params.status}`,
+    ``,
+    `*Resumo / Desfecho:*`,
+    params.summary.trim() || "Atendimento encaminhado pela equipe de acolhimento.",
+  ];
 
-  return `📅 *Data e Hora do Atendimento:* ${dateFormatted}
-👤 *Pessoa Atendida:* ${params.personName.trim() || "Não informado"} (${phoneText})
-📍 *Cidade / Bairro:* ${params.cityNeighborhood.trim() || params.church?.city || "Não informado"}
-⛪ *Igreja Indicada / Região:* ${churchLabel}
-🙏 *Pastor Responsável Acionado:* ${pastorLabel}
-📝 *Resumo / Relato do Atendimento:* ${params.summary.trim() || "Sem relato detalhado"}
-✅ *Encaminhamento Realizado / Status:* ${params.status}
-📲 *Atendente / WhatsApp de Origem:* ${channelName}${senderPhone}`;
+  const cleanPastorReport = params.pastorReport?.trim();
+  if (cleanPastorReport) {
+    lines.push(``, `*Relato do Pastor:*`, cleanPastorReport);
+  }
+
+  lines.push(
+    ``,
+    `Foto do atendimento: ${params.hasPastorPhoto ? "Enviada pelo pastor (anexada)" : "Aguardando envio"}`
+  );
+
+  const channelName = params.senderConfig.channelName.trim();
+  if (channelName) {
+    lines.push(`Atendente: ${channelName}`);
+  }
+
+  return lines.join("\n");
+}
+
+const STATUS_PRIORITY: Record<MessageDeliveryStatus, number> = {
+  accepted: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+  failed: 5,
+};
+
+/**
+ * Mescla duas listas de mensagens sem duplicar e mantendo ordem cronológica e o melhor status de entrega.
+ */
+export function mergeConversationThreads(
+  threadA: ConversationMessage[] = [],
+  threadB: ConversationMessage[] = []
+): ConversationMessage[] {
+  const byKey = new Map<string, ConversationMessage>();
+  const keyOf = (m: ConversationMessage) => m.wamid || m.id;
+
+  for (const msg of [...threadA, ...threadB]) {
+    if (!msg) continue;
+    const key = keyOf(msg);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, msg);
+      continue;
+    }
+    const prevRank = prev.deliveryStatus ? STATUS_PRIORITY[prev.deliveryStatus] : 0;
+    const nextRank = msg.deliveryStatus ? STATUS_PRIORITY[msg.deliveryStatus] : 0;
+    const winner = nextRank >= prevRank ? msg : prev;
+    byKey.set(key, {
+      ...prev,
+      ...winner,
+      imageDataUrl: msg.imageDataUrl || prev.imageDataUrl,
+    });
+  }
+
+  return Array.from(byKey.values()).sort(
+    (a, b) =>
+      (new Date(a.timestamp).getTime() || 0) -
+      (new Date(b.timestamp).getTime() || 0)
+  );
 }
 
 /**
- * Compara dois números brasileiros de WhatsApp considerando variações com/sem 55 e 9º dígito.
+ * Extrai o texto das respostas recebidas do pastor dentro do app para pré-preencher o relato final.
  */
-export function phonesMatch(phoneA: string, phoneB: string): boolean {
-  const cleanA = phoneA.replace(/\D/g, "");
-  const cleanB = phoneB.replace(/\D/g, "");
+export function extractPastorReportFromThread(
+  pastorThread?: ConversationMessage[]
+): string {
+  if (!pastorThread || pastorThread.length === 0) return "";
+  const inbound = pastorThread
+    .filter((m) => m.direction === "inbound" && m.text.trim())
+    .map((m) => m.text.trim());
+  if (inbound.length === 0) return "";
+  return inbound.slice(-3).join("\n");
+}
+
+/**
+ * Retorna a última imagem enviada pelo pastor na conversa (se houver).
+ */
+export function getLatestPastorPhoto(
+  pastorThread?: ConversationMessage[]
+): string | undefined {
+  if (!pastorThread || pastorThread.length === 0) return undefined;
+  for (let i = pastorThread.length - 1; i >= 0; i -= 1) {
+    const m = pastorThread[i];
+    if (m.direction === "inbound" && m.imageDataUrl) {
+      return m.imageDataUrl;
+    }
+  }
+  return undefined;
+}
+
+function singlePhoneMatch(cleanA: string, cleanB: string): boolean {
   if (cleanA.length < 8 || cleanB.length < 8) return false;
 
   const localA =
@@ -635,6 +716,27 @@ export function phonesMatch(phoneA: string, phoneB: string): boolean {
     const dddB = localB.slice(0, 2);
     if (dddA === dddB && localA.slice(-8) === localB.slice(-8)) {
       return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compara dois números brasileiros de WhatsApp (suportando múltiplos telefones separados por "/", "|" ou ";")
+ * considerando variações com/sem 55 e 9º dígito.
+ */
+export function phonesMatch(phoneA: string, phoneB: string): boolean {
+  const partsA = phoneA
+    .split(/[\/|;]/)
+    .map((s) => s.replace(/\D/g, ""))
+    .filter((s) => s.length >= 8);
+  const partsB = phoneB
+    .split(/[\/|;]/)
+    .map((s) => s.replace(/\D/g, ""))
+    .filter((s) => s.length >= 8);
+  for (const a of partsA) {
+    for (const b of partsB) {
+      if (singlePhoneMatch(a, b)) return true;
     }
   }
   return false;

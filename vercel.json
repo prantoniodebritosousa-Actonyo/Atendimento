@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/webhook",
-      "destination": "/api/whatsapp/webhook"
+      "destination": "/api/index?__vercel_path=whatsapp/webhook"
     },
     {
       "source": "/api/(.*)",

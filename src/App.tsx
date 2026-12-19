@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   Archive,
   CheckCircle2,
@@ -32,6 +33,7 @@ import type {
   ConversationMessage,
   SenderConfig,
   WhatsAppCloudStatus,
+  WhatsAppStatusEvent,
 } from "./types";
 import { safeFetchJson } from "./utils/api";
 import {
@@ -50,12 +52,24 @@ import {
   saveSenderConfigToLocalStorage,
   saveSettings,
 } from "./utils/storage";
+import { auth, signInWithGoogleCloud, signOutCloud } from "./firebase";
+import {
+  deleteCloudAtendimento,
+  isOlderThanRetention,
+  loadCloudAtendimentos,
+  mergeLocalAndCloudAtendimentos,
+  resetCloudSyncCache,
+  syncAtendimentoToCloud,
+} from "./utils/cloudSync";
 import {
   buildOfficialWhatsappReport,
   buildPastorReferralMessage,
   buildPersonWelcomeMessage,
+  extractPastorReportFromThread,
   formatPhoneDisplay,
   formatPhoneMask,
+  getLatestPastorPhoto,
+  mergeConversationThreads,
   phonesMatch,
 } from "./utils/whatsapp";
 
@@ -80,7 +94,9 @@ function isBlankAtendimento(item: Atendimento): boolean {
     !item.initialSummary.trim() &&
     !item.screenshotDataUrl &&
     !item.reportScreenshotDataUrl &&
-    !item.rawConversationText.trim()
+    !item.rawConversationText.trim() &&
+    (item.personThread?.length ?? 0) === 0 &&
+    (item.pastorThread?.length ?? 0) === 0
   );
 }
 
@@ -131,6 +147,10 @@ function syncNonCustomMessages(
         church: item.selectedChurch,
         selectedPastor: item.selectedPastorOverride,
         summary: item.organizedSummary.trim() || item.initialSummary,
+        pastorReport: extractPastorReportFromThread(item.pastorThread),
+        hasPastorPhoto: Boolean(
+          getLatestPastorPhoto(item.pastorThread) || item.reportScreenshotDataUrl
+        ),
         status: item.status,
         senderConfig,
         directory,
@@ -191,6 +211,103 @@ export default function App() {
   const directoryRef = useRef<ChurchDirectoryEntry[]>(directory);
   directoryRef.current = directory;
 
+  // Firebase Cloud Persistence (90-day / 3-month minimum retention)
+  const [cloudUser, setCloudUser] = useState<FirebaseUser | null>(null);
+  const [cloudAuthReady, setCloudAuthReady] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+
+  const cloudUserRef = useRef<FirebaseUser | null>(null);
+  cloudUserRef.current = cloudUser;
+  const atendimentosRef = useRef<Atendimento[]>(atendimentos);
+  atendimentosRef.current = atendimentos;
+  const syncTimersRef = useRef<Map<string, number>>(new Map());
+  const initialCloudMergeDoneRef = useRef<string | null>(null);
+
+  const scheduleCloudSync = useCallback((record: Atendimento, delayMs = 1500) => {
+    const uid = cloudUserRef.current?.uid;
+    if (!uid || isBlankAtendimento(record)) return;
+    const prevTimer = syncTimersRef.current.get(record.id);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+    }
+    const timer = window.setTimeout(async () => {
+      syncTimersRef.current.delete(record.id);
+      const currentUid = cloudUserRef.current?.uid;
+      if (!currentUid) return;
+      try {
+        await syncAtendimentoToCloud(currentUid, record);
+        setLastCloudSyncAt(new Date().toISOString());
+        setCloudSyncError(null);
+      } catch (err) {
+        console.warn("Cloud sync failed:", err);
+        setCloudSyncError(
+          "Não foi possível sincronizar na nuvem agora. Os dados seguem salvos localmente."
+        );
+      }
+    }, delayMs);
+    syncTimersRef.current.set(record.id, timer);
+  }, []);
+
+  const performFullCloudSync = useCallback(async (user: FirebaseUser) => {
+    setIsSyncingCloud(true);
+    setCloudSyncError(null);
+    try {
+      const cloudList = await loadCloudAtendimentos(
+        user.uid,
+        directoryRef.current
+      );
+      const { merged, needsUpload } = mergeLocalAndCloudAtendimentos(
+        atendimentosRef.current,
+        cloudList
+      );
+      setAtendimentos(merged);
+      setSelectedId((prev) => prev ?? merged[0]?.id ?? null);
+      if (merged.length > 0) {
+        await saveAtendimentosBatch(merged);
+      }
+      for (const rec of needsUpload) {
+        if (!isBlankAtendimento(rec)) {
+          await syncAtendimentoToCloud(user.uid, rec);
+        }
+      }
+      setLastCloudSyncAt(new Date().toISOString());
+    } catch (err) {
+      console.warn("Full cloud sync error:", err);
+      setCloudSyncError(
+        "Falha ao carregar ou enviar o histórico na nuvem. Tente novamente."
+      );
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+      setCloudAuthReady(true);
+      if (!user) {
+        initialCloudMergeDoneRef.current = null;
+        resetCloudSyncCache();
+      }
+    });
+    return () => {
+      unsubscribe();
+      for (const timer of syncTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      syncTimersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded || !cloudAuthReady || !cloudUser) return;
+    if (initialCloudMergeDoneRef.current === cloudUser.uid) return;
+    initialCloudMergeDoneRef.current = cloudUser.uid;
+    void performFullCloudSync(cloudUser);
+  }, [isLoaded, cloudAuthReady, cloudUser, performFullCloudSync]);
+
   const applyIncomingWhatsAppEvents = useCallback(
     (events: IncomingWhatsAppEvent[]) => {
       if (!events.length) return;
@@ -242,7 +359,7 @@ export default function App() {
                 updatedItem = {
                   ...updatedItem,
                   updatedAt: new Date().toISOString(),
-                  personThread: [...currentThread, msg],
+                  personThread: mergeConversationThreads(currentThread, [msg]),
                   unreadPersonCount: (updatedItem.unreadPersonCount ?? 0) + 1,
                   status:
                     updatedItem.status === "Novo"
@@ -273,7 +390,7 @@ export default function App() {
                 updatedItem = {
                   ...updatedItem,
                   updatedAt: new Date().toISOString(),
-                  pastorThread: [...currentThread, msg],
+                  pastorThread: mergeConversationThreads(currentThread, [msg]),
                   unreadPastorCount: (updatedItem.unreadPastorCount ?? 0) + 1,
                 };
                 itemChanged = true;
@@ -294,9 +411,93 @@ export default function App() {
 
       if (changedRecords.length > 0) {
         void saveAtendimentosBatch(changedRecords);
+        for (const rec of changedRecords) {
+          scheduleCloudSync(rec, 300);
+        }
       }
     },
-    []
+    [scheduleCloudSync]
+  );
+
+  const applyWhatsAppStatusEvents = useCallback(
+    (statuses: WhatsAppStatusEvent[]) => {
+      if (!statuses.length) return;
+      const statusMap = new Map<string, WhatsAppStatusEvent>();
+      const rank: Record<WhatsAppStatusEvent["status"], number> = {
+        accepted: 1,
+        sent: 2,
+        delivered: 3,
+        read: 4,
+        failed: 5,
+      };
+      for (const st of statuses) {
+        if (!st?.wamid) continue;
+        const prev = statusMap.get(st.wamid);
+        if (!prev || rank[st.status] >= rank[prev.status]) {
+          statusMap.set(st.wamid, st);
+        }
+      }
+      if (statusMap.size === 0) return;
+
+      const changedRecords: Atendimento[] = [];
+
+      const updateThread = (
+        thread?: ConversationMessage[]
+      ): { next: ConversationMessage[]; changed: boolean } => {
+        if (!thread || thread.length === 0) {
+          return { next: thread ?? [], changed: false };
+        }
+        let changed = false;
+        const next = thread.map((msg) => {
+          if (!msg.wamid || msg.direction !== "outbound") return msg;
+          const st = statusMap.get(msg.wamid);
+          if (!st) return msg;
+          const currentRank = msg.deliveryStatus ? rank[msg.deliveryStatus] : 0;
+          const nextRank = rank[st.status];
+          if (
+            nextRank > currentRank ||
+            (st.status === "failed" && msg.deliveryError !== st.errorMessage)
+          ) {
+            changed = true;
+            return {
+              ...msg,
+              deliveryStatus: st.status,
+              deliveryError: st.errorMessage,
+              deliveryErrorCode: st.errorCode,
+              recipientWaId: st.recipientDigits || msg.recipientWaId,
+            };
+          }
+          return msg;
+        });
+        return { next, changed };
+      };
+
+      setAtendimentos((prev) => {
+        let anyModified = false;
+        const nextList = prev.map((item) => {
+          const p = updateThread(item.personThread);
+          const pa = updateThread(item.pastorThread);
+          if (!p.changed && !pa.changed) return item;
+          anyModified = true;
+          const updated: Atendimento = {
+            ...item,
+            ...(p.changed ? { personThread: p.next } : {}),
+            ...(pa.changed ? { pastorThread: pa.next } : {}),
+          };
+          changedRecords.push(updated);
+          return updated;
+        });
+        return anyModified ? nextList : prev;
+      });
+
+      if (changedRecords.length > 0) {
+        void saveAtendimentosBatch(changedRecords);
+        for (const rec of changedRecords) {
+          scheduleCloudSync(rec, 400);
+        }
+      }
+    },
+    [scheduleCloudSync]
   );
 
   useEffect(() => {
@@ -316,12 +517,13 @@ export default function App() {
       }
       setIsLoaded(true);
 
-      // Fetch WhatsApp Cloud status & persisted inbox replies
+      // Fetch WhatsApp Cloud status & persisted inbox replies / delivery statuses
       const [statusRes, inboxRes] = await Promise.all([
         safeFetchJson<WhatsAppCloudStatus>("/api/whatsapp/status"),
-        safeFetchJson<{ messages?: IncomingWhatsAppEvent[] }>(
-          "/api/whatsapp/inbox"
-        ),
+        safeFetchJson<{
+          messages?: IncomingWhatsAppEvent[];
+          statuses?: WhatsAppStatusEvent[];
+        }>("/api/whatsapp/inbox"),
       ]);
       if (!active) return;
       if (statusRes.ok && typeof statusRes.data.configured === "boolean") {
@@ -330,13 +532,29 @@ export default function App() {
       if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
         applyIncomingWhatsAppEvents(inboxRes.data.messages);
       }
+      if (inboxRes.ok && Array.isArray(inboxRes.data.statuses)) {
+        applyWhatsAppStatusEvents(inboxRes.data.statuses);
+      }
     });
     return () => {
       active = false;
     };
-  }, [applyIncomingWhatsAppEvents]);
+  }, [applyIncomingWhatsAppEvents, applyWhatsAppStatusEvents]);
 
-  // Real-time SSE stream + serverless polling fallback for incoming WhatsApp webhook replies
+  const refreshWhatsAppInbox = useCallback(async () => {
+    const inboxRes = await safeFetchJson<{
+      messages?: IncomingWhatsAppEvent[];
+      statuses?: WhatsAppStatusEvent[];
+    }>("/api/whatsapp/inbox");
+    if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
+      applyIncomingWhatsAppEvents(inboxRes.data.messages);
+    }
+    if (inboxRes.ok && Array.isArray(inboxRes.data.statuses)) {
+      applyWhatsAppStatusEvents(inboxRes.data.statuses);
+    }
+  }, [applyIncomingWhatsAppEvents, applyWhatsAppStatusEvents]);
+
+  // Real-time SSE stream + serverless polling fallback for incoming replies and delivery statuses
   useEffect(() => {
     if (!isLoaded) return;
     let es: EventSource | null = null;
@@ -344,9 +562,12 @@ export default function App() {
       es = new EventSource("/api/whatsapp/stream");
       es.onmessage = (event) => {
         try {
-          const parsed = JSON.parse(event.data) as IncomingWhatsAppEvent;
-          if (parsed && parsed.id) {
-            applyIncomingWhatsAppEvents([parsed]);
+          const parsed = JSON.parse(event.data) as Record<string, unknown>;
+          if (!parsed) return;
+          if (parsed.eventType === "status" && typeof parsed.wamid === "string") {
+            applyWhatsAppStatusEvents([parsed as unknown as WhatsAppStatusEvent]);
+          } else if (typeof parsed.id === "string") {
+            applyIncomingWhatsAppEvents([parsed as unknown as IncomingWhatsAppEvent]);
           }
         } catch {
           // ignore malformed SSE payloads
@@ -355,21 +576,22 @@ export default function App() {
     }
 
     const pollTimer = cloudStatus.configured
-      ? window.setInterval(async () => {
-          const inboxRes = await safeFetchJson<{
-            messages?: IncomingWhatsAppEvent[];
-          }>("/api/whatsapp/inbox");
-          if (inboxRes.ok && Array.isArray(inboxRes.data.messages)) {
-            applyIncomingWhatsAppEvents(inboxRes.data.messages);
-          }
-        }, 15000)
+      ? window.setInterval(() => {
+          void refreshWhatsAppInbox();
+        }, 8000)
       : undefined;
 
     return () => {
       es?.close();
       if (pollTimer !== undefined) window.clearInterval(pollTimer);
     };
-  }, [isLoaded, cloudStatus.configured, applyIncomingWhatsAppEvents]);
+  }, [
+    isLoaded,
+    cloudStatus.configured,
+    applyIncomingWhatsAppEvents,
+    applyWhatsAppStatusEvents,
+    refreshWhatsAppInbox,
+  ]);
 
   const buildFreshAtendimento = useCallback(
     (params?: {
@@ -688,13 +910,35 @@ export default function App() {
   ]);
 
   const handleUpdateAtendimento = async (updated: Atendimento) => {
+    let safeRecord = updated;
     setAtendimentos((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item))
+      prev.map((item) => {
+        if (item.id !== updated.id) return item;
+        // Merge threads so concurrent webhook replies/statuses are never overwritten by stale edits
+        safeRecord = {
+          ...updated,
+          personThread: mergeConversationThreads(
+            item.personThread,
+            updated.personThread
+          ),
+          pastorThread: mergeConversationThreads(
+            item.pastorThread,
+            updated.pastorThread
+          ),
+        };
+        return safeRecord;
+      })
     );
-    await saveAtendimento(updated);
+    await saveAtendimento(safeRecord);
+    scheduleCloudSync(safeRecord, 1500);
   };
 
   const handleDeleteAtendimento = async (id: string) => {
+    const prevTimer = syncTimersRef.current.get(id);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      syncTimersRef.current.delete(id);
+    }
     setAtendimentos((prev) => {
       const next = prev.filter((item) => item.id !== id);
       if (selectedId === id) {
@@ -704,6 +948,70 @@ export default function App() {
       return next;
     });
     await deleteAtendimento(id);
+    if (cloudUserRef.current?.uid) {
+      try {
+        await deleteCloudAtendimento(cloudUserRef.current.uid, id);
+      } catch (err) {
+        console.warn("Failed deleting cloud atendimento:", err);
+      }
+    }
+  };
+
+  const handleCloudSignIn = async () => {
+    setCloudSyncError(null);
+    setIsSyncingCloud(true);
+    try {
+      const cred = await signInWithGoogleCloud();
+      initialCloudMergeDoneRef.current = cred.user.uid;
+      await performFullCloudSync(cred.user);
+    } catch (err) {
+      setIsSyncingCloud(false);
+      setCloudSyncError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível entrar com o Google."
+      );
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    setCloudSyncError(null);
+    await signOutCloud();
+    resetCloudSyncCache();
+    setLastCloudSyncAt(null);
+  };
+
+  const handleCloudSyncNow = async () => {
+    if (!cloudUserRef.current) return;
+    await performFullCloudSync(cloudUserRef.current);
+  };
+
+  const olderThan90DaysCount = useMemo(
+    () => atendimentos.filter((item) => isOlderThanRetention(item, 90)).length,
+    [atendimentos]
+  );
+
+  const handlePruneOlderThan90Days = async () => {
+    const toRemove = atendimentos.filter((item) => isOlderThanRetention(item, 90));
+    if (toRemove.length === 0) return;
+    const removeIds = new Set(toRemove.map((r) => r.id));
+    setAtendimentos((prev) => {
+      const next = prev.filter((item) => !removeIds.has(item.id));
+      if (selectedId && removeIds.has(selectedId)) {
+        setSelectedId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+    for (const rec of toRemove) {
+      await deleteAtendimento(rec.id);
+      if (cloudUserRef.current?.uid) {
+        try {
+          await deleteCloudAtendimento(cloudUserRef.current.uid, rec.id);
+        } catch (err) {
+          console.warn("Failed pruning cloud record:", err);
+        }
+      }
+    }
   };
 
   const handleUpdateSenderConfig = async (nextSender: SenderConfig) => {
@@ -794,54 +1102,53 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900">
-      {/* Strict 3-Zone Top Bar (hidden on mobile detail view to maximize vertical workspace) */}
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#f0f2f5] text-[#111b21]">
+      {/* Clean WhatsApp-Inspired Top Bar (hidden on mobile detail view to maximize vertical workspace) */}
       <header
         className={`${
           isMobileDetailOpen ? "hidden lg:flex" : "flex"
-        } h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3.5 sm:h-16 sm:gap-4 sm:px-6 pt-safe`}
+        } h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:h-15 sm:px-6 pt-safe`}
       >
         {/* Zone 1: Single-line Brand Title */}
-        <span className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg whitespace-nowrap shrink-0">
-          Acolhimento <span className="text-blue-700">· Bloco Bauru</span>
+        <span className="truncate text-base font-bold tracking-tight text-[#111b21] sm:text-lg whitespace-nowrap shrink-0">
+          Acolhimento <span className="text-[#008069]">· Bloco Bauru</span>
         </span>
 
-        {/* Zone 2: Sender Indicator + Planilha + Backup (Desktop) */}
+        {/* Zone 2: Clean single-line links (Desktop) */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
           <button
             type="button"
             onClick={() => openSettings("whatsapp")}
-            className="inline-flex items-center gap-1.5 text-slate-700 hover:text-blue-700 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-slate-700 hover:text-[#008069] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            <Phone className="h-3.5 w-3.5 text-emerald-700" />
+            <Phone className="h-3.5 w-3.5 text-[#008069]" />
             <span className="tabular-nums">{senderLabel}</span>
           </button>
           <button
             type="button"
             onClick={() => openSettings("directory")}
-            className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            className="hover:text-[#111b21] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Planilha Bloco Bauru ({directory.length})
+            Planilha ({directory.length})
           </button>
           <button
             type="button"
             onClick={() => openSettings("backup")}
-            className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            className="hover:text-[#111b21] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Backup
+            Nuvem & Backup
           </button>
         </nav>
 
-        {/* Zone 3: Primary Action */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Keep header clean (primary Enviar Print button lives in the center workspace) */}
+        <div className="flex items-center gap-2 shrink-0 md:hidden">
           <button
             type="button"
-            onClick={handleCreateFreshAtendimento}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:px-4 whitespace-nowrap shrink-0"
+            onClick={() => openSettings("whatsapp")}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#008069] hover:bg-[#e7fce3]"
+            aria-label="Configurações de WhatsApp"
           >
-            <Plus className="h-4 w-4" />
-            <span className="sm:hidden">Novo</span>
-            <span className="hidden sm:inline">Novo Atendimento</span>
+            <Phone className="h-4 w-4" />
           </button>
         </div>
       </header>
@@ -923,64 +1230,65 @@ export default function App() {
                   setIsScreenshotModalOpen(true);
                 }}
                 onOpenSettings={openSettings}
+                onRefreshInbox={refreshWhatsAppInbox}
                 onBackMobile={() => setMobileShowDetail(false)}
               />
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                <div className="max-w-lg space-y-5">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-200 bg-white text-blue-700">
+              <div className="wa-chat-bg flex flex-1 flex-col items-center justify-center p-8 text-center">
+                <div className="max-w-md space-y-5 rounded-2xl border border-slate-200/80 bg-white/95 p-7 shadow-xs backdrop-blur-xs">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#e7f8f3] text-[#008069]">
                     <MessageSquarePlus className="h-7 w-7" />
                   </div>
-                  <div className="space-y-2">
-                    <h1 className="text-2xl font-bold text-slate-900">
-                      Triagem e Encaminhamento · Bloco Bauru
+                  <div className="space-y-1.5">
+                    <h1 className="text-xl font-bold text-[#111b21]">
+                      Atendimentos · Bloco Bauru
                     </h1>
                     <p className="text-sm leading-relaxed text-slate-600">
-                      Siga o passo a passo em 4 etapas para acolher a pessoa, localizar automaticamente as 3 igrejas mais próximas na planilha oficial ({directory.length} unidades), enviar as mensagens pelo WhatsApp e gerar o Relato Oficial formatado.
+                      Envie o print do atendimento para começar automaticamente, ou selecione uma conversa na lista ao lado.
                     </p>
                   </div>
 
-                  <div className="flex flex-col items-stretch justify-center gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-                    <button
-                      type="button"
-                      onClick={handleCreateFreshAtendimento}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] whitespace-nowrap"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Iniciar Novo Atendimento
-                    </button>
+                  <div className="flex flex-col items-stretch justify-center gap-2.5 pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setOcrError(null);
                         setIsScreenshotModalOpen(true);
                       }}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap"
+                      className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#008069] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#016a57] active:scale-[0.98] whitespace-nowrap"
                     >
-                      <ImagePlus className="h-4 w-4 text-blue-700" />
-                      Preencher por Print
+                      <ImagePlus className="h-5 w-5" />
+                      Enviar Print
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCreateFreshAtendimento}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Preencher Manualmente
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-4 pt-3 text-xs text-slate-500">
-                    <span className="hidden items-center gap-1.5 sm:inline-flex">
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2 text-xs text-slate-500">
+                    <span className="hidden items-center gap-1 sm:inline-flex">
                       <Clipboard className="h-3.5 w-3.5" />
-                      Ctrl+V lê prints automaticamente
+                      Ctrl+V lê prints
                     </span>
                     <span className="hidden sm:inline" aria-hidden="true">·</span>
                     <button
                       type="button"
                       onClick={() => openSettings("whatsapp")}
-                      className="inline-flex items-center gap-1.5 text-blue-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[#008069] hover:underline"
                     >
                       <Phone className="h-3.5 w-3.5" />
-                      Configurar WhatsApp de Envio
+                      WhatsApp
                     </button>
                     <span aria-hidden="true">·</span>
                     <button
                       type="button"
                       onClick={() => openSettings("directory")}
-                      className="inline-flex items-center gap-1.5 text-blue-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[#008069] hover:underline"
                     >
                       <FileSpreadsheet className="h-3.5 w-3.5" />
                       {BLOCO_BAURU_DIRECTORY_LABEL}
@@ -1003,12 +1311,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileShowDetail(false)}
-              className="relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-blue-700 active:bg-slate-50"
+              className="relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[#008069] active:bg-slate-50"
             >
               <div className="relative">
                 <List className="h-5 w-5" />
                 {totalUnreadGlobal > 0 && (
-                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[9px] font-bold text-white tabular-nums">
                     {totalUnreadGlobal > 9 ? "9+" : totalUnreadGlobal}
                   </span>
                 )}
@@ -1024,9 +1332,9 @@ export default function App() {
                 setOcrError(null);
                 setIsScreenshotModalOpen(true);
               }}
-              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-[#008069]"
             >
-              <ImagePlus className="h-5 w-5 text-blue-700" />
+              <ImagePlus className="h-5 w-5 text-[#008069]" />
               <span className="text-[10px] font-medium tracking-tight">
                 Print
               </span>
@@ -1112,6 +1420,17 @@ export default function App() {
         onSaveDirectory={handleSaveDirectory}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        cloudUserEmail={cloudUser?.email ?? null}
+        cloudAuthReady={cloudAuthReady}
+        isSyncingCloud={isSyncingCloud}
+        lastCloudSyncAt={lastCloudSyncAt}
+        cloudSyncError={cloudSyncError}
+        totalAtendimentosCount={atendimentos.length}
+        olderThan90DaysCount={olderThan90DaysCount}
+        onCloudSignIn={handleCloudSignIn}
+        onCloudSignOut={handleCloudSignOut}
+        onCloudSyncNow={handleCloudSyncNow}
+        onPruneOlderThan90Days={handlePruneOlderThan90Days}
       />
     </div>
   );

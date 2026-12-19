@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "Atendimento": {
+      "title": "Atendimento",
+      "description": "Registro de atendimento de acolhimento do Bloco Bauru mantido por no mínimo 90 dias (3 meses), sem blobs de imagem base64.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário autenticado proprietário do registro."
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nome da pessoa atendida."
+        },
+        "personPhone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Telefone ou WhatsApp da pessoa atendida."
+        },
+        "personCity": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Cidade da pessoa atendida."
+        },
+        "personNeighborhood": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Bairro da pessoa atendida."
+        },
+        "personAddress": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Endereço da pessoa atendida."
+        },
+        "personCep": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "CEP da pessoa atendida."
+        },
+        "personLocationQuery": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Consulta de localização unificada."
+        },
+        "initialSummary": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Resumo ou pedido inicial da Etapa 1."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Novo",
+            "Em Acolhimento",
+            "Igreja Definida",
+            "Pastor Acionado",
+            "Concluído"
+          ],
+          "description": "Status atual do atendimento."
+        },
+        "activeStep": {
+          "type": "integer",
+          "description": "Etapa ativa do atendimento (1 a 4)."
+        },
+        "churchId": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "ID da igreja selecionada na planilha."
+        },
+        "churchName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Nome da igreja selecionada."
+        },
+        "churchCity": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Cidade da igreja selecionada."
+        },
+        "churchFullAddress": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Endereço completo da igreja selecionada."
+        },
+        "pastorName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nome do pastor responsável."
+        },
+        "pastorPhone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Telefone do pastor responsável."
+        },
+        "personMessage": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Rascunho atual da mensagem para a pessoa."
+        },
+        "pastorMessage": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Rascunho atual da mensagem para o pastor."
+        },
+        "rawConversationText": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Texto bruto colado na Etapa 4."
+        },
+        "organizedSummary": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Resumo organizado na Etapa 4."
+        },
+        "formattedWhatsappReport": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Relato oficial formatado para WhatsApp."
+        },
+        "unreadPersonCount": {
+          "type": "integer",
+          "description": "Quantidade de mensagens não lidas da pessoa."
+        },
+        "unreadPastorCount": {
+          "type": "integer",
+          "description": "Quantidade de mensagens não lidas do pastor."
+        },
+        "retentionDays": {
+          "type": "integer",
+          "description": "Período mínimo de retenção em dias (padrão 90 dias)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação validado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização validado pelo servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "personName",
+        "personPhone",
+        "personCity",
+        "personNeighborhood",
+        "personAddress",
+        "personCep",
+        "personLocationQuery",
+        "initialSummary",
+        "status",
+        "activeStep",
+        "personMessage",
+        "pastorMessage",
+        "rawConversationText",
+        "organizedSummary",
+        "formattedWhatsappReport",
+        "unreadPersonCount",
+        "unreadPastorCount",
+        "retentionDays",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Mensagem individual da conversa (pessoa ou pastor) armazenada em subcoleção para retenção mínima de 90 dias.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário autenticado proprietário."
+        },
+        "atendimentoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID do atendimento pai."
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["person", "pastor"],
+          "description": "Canal da conversa."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outbound", "inbound"],
+          "description": "Direção da mensagem."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Conteúdo textual da mensagem."
+        },
+        "deliveryMode": {
+          "type": "string",
+          "enum": ["cloud_api", "whatsapp_business", "manual_log"],
+          "description": "Modo de envio/registro."
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["accepted", "sent", "delivered", "read", "failed"],
+          "description": "Status de entrega retornado pela Meta."
+        },
+        "deliveryError": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Motivo traduzido de falha de entrega."
+        },
+        "deliveryErrorCode": {
+          "type": "integer",
+          "description": "Código numérico de erro da Meta."
+        },
+        "wamid": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Identificador original da mensagem na Meta."
+        },
+        "recipientWaId": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Identificador WhatsApp do destinatário."
+        },
+        "senderLabel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Rótulo de exibição do remetente."
+        },
+        "sentAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "Data/hora original da mensagem em formato ISO-8601."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação validado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização validado pelo servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "atendimentoId",
+        "channel",
+        "direction",
+        "text",
+        "deliveryMode",
+        "sentAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/atendimentos/{atendimentoId}": {
+      "schema": {
+        "$ref": "#/entities/Atendimento"
+      },
+      "description": "Registros de atendimento isolados por usuário autenticado, com retenção mínima de 90 dias."
+    },
+    "/users/{userId}/atendimentos/{atendimentoId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ConversationMessage"
+      },
+      "description": "Mensagens individuais de cada atendimento (subcoleção escalável para histórico de 3+ meses)."
+    }
+  }
+}

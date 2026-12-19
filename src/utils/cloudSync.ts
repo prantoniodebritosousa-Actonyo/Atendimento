@@ -1,0 +1,615 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from "firebase/firestore";
+import { db, handleFirestoreError, OperationType } from "../firebase";
+import type {
+  Atendimento,
+  AtendimentoStatus,
+  ChurchDirectoryEntry,
+  ConversationMessage,
+  MessageDeliveryStatus,
+  WorkflowStep,
+} from "../types";
+
+export const CONVERSATION_RETENTION_DAYS = 90;
+const RETENTION_MS = CONVERSATION_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+const DELIVERY_RANK: Record<MessageDeliveryStatus, number> = {
+  accepted: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+  failed: 5,
+};
+
+const VALID_STATUSES: AtendimentoStatus[] = [
+  "Novo",
+  "Em Acolhimento",
+  "Igreja Definida",
+  "Pastor Acionado",
+  "Concluído",
+];
+
+function fnv1aHash(str: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function sanitizeFirestoreId(raw: string): string {
+  const trimmed = raw.trim();
+  const isClean =
+    trimmed.length >= 1 &&
+    trimmed.length <= 120 &&
+    /^[a-zA-Z0-9_-]+$/.test(trimmed);
+  if (isClean) return trimmed;
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 96) || "id";
+  return `${cleaned}_${fnv1aHash(trimmed)}`;
+}
+
+function clampStr(value: string | undefined, maxLen: number): string {
+  return (value ?? "").slice(0, maxLen);
+}
+
+function toIsoStringSafe(value: unknown, fallback: string): string {
+  if (typeof value === "string" && value.length >= 10) return value;
+  if (value instanceof Timestamp) return value.toDate().toISOString();
+  return fallback;
+}
+
+export function isOlderThanRetention(
+  record: Atendimento,
+  days = CONVERSATION_RETENTION_DAYS
+): boolean {
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const latestActivity = getRecordLatestTimestampMs(record);
+  return latestActivity > 0 && latestActivity < cutoff;
+}
+
+export function getRecordLatestTimestampMs(record: Atendimento): number {
+  let maxMs =
+    new Date(record.updatedAt).getTime() ||
+    new Date(record.createdAt).getTime() ||
+    0;
+  for (const m of [...(record.personThread ?? []), ...(record.pastorThread ?? [])]) {
+    const ms = new Date(m.timestamp).getTime() || 0;
+    if (ms > maxMs) maxMs = ms;
+  }
+  return maxMs;
+}
+
+interface CloudAtendimentoDoc {
+  ownerId: string;
+  personName: string;
+  personPhone: string;
+  personCity: string;
+  personNeighborhood: string;
+  personAddress: string;
+  personCep: string;
+  personLocationQuery: string;
+  initialSummary: string;
+  status: AtendimentoStatus;
+  activeStep: WorkflowStep;
+  churchId?: string;
+  churchName?: string;
+  churchCity?: string;
+  churchFullAddress?: string;
+  pastorName?: string;
+  pastorPhone?: string;
+  personMessage: string;
+  pastorMessage: string;
+  rawConversationText: string;
+  organizedSummary: string;
+  formattedWhatsappReport: string;
+  unreadPersonCount: number;
+  unreadPastorCount: number;
+  retentionDays: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+interface CloudMessageDoc {
+  ownerId: string;
+  atendimentoId: string;
+  channel: "person" | "pastor";
+  direction: "outbound" | "inbound";
+  text: string;
+  deliveryMode: "cloud_api" | "whatsapp_business" | "manual_log";
+  deliveryStatus?: MessageDeliveryStatus;
+  deliveryError?: string;
+  deliveryErrorCode?: number;
+  wamid?: string;
+  recipientWaId?: string;
+  senderLabel?: string;
+  sentAtIso: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+function buildAtendimentoPayload(
+  record: Atendimento,
+  ownerId: string,
+  includeCreatedAt: boolean
+): CloudAtendimentoDoc {
+  const status: AtendimentoStatus = VALID_STATUSES.includes(record.status)
+    ? record.status
+    : "Novo";
+  const activeStep: WorkflowStep =
+    record.activeStep === 1 ||
+    record.activeStep === 2 ||
+    record.activeStep === 3 ||
+    record.activeStep === 4
+      ? record.activeStep
+      : 1;
+
+  const payload: CloudAtendimentoDoc = {
+    ownerId,
+    personName: clampStr(record.personName, 160),
+    personPhone: clampStr(record.personPhone, 40),
+    personCity: clampStr(record.personCity, 120),
+    personNeighborhood: clampStr(record.personNeighborhood, 120),
+    personAddress: clampStr(record.personAddress, 260),
+    personCep: clampStr(record.personCep, 20),
+    personLocationQuery: clampStr(record.personLocationQuery, 260),
+    initialSummary: clampStr(record.initialSummary, 4000),
+    status,
+    activeStep,
+    personMessage: clampStr(record.personMessage, 4000),
+    pastorMessage: clampStr(record.pastorMessage, 4000),
+    rawConversationText: clampStr(record.rawConversationText, 8000),
+    organizedSummary: clampStr(record.organizedSummary, 4000),
+    formattedWhatsappReport: clampStr(record.formattedWhatsappReport, 8000),
+    unreadPersonCount: Math.max(0, Math.min(100000, Math.floor(record.unreadPersonCount ?? 0))),
+    unreadPastorCount: Math.max(0, Math.min(100000, Math.floor(record.unreadPastorCount ?? 0))),
+    retentionDays: CONVERSATION_RETENTION_DAYS,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (includeCreatedAt) {
+    payload.createdAt = serverTimestamp();
+  }
+
+  if (record.selectedChurch?.id) {
+    payload.churchId = clampStr(record.selectedChurch.id, 120);
+  }
+  if (record.selectedChurch?.church) {
+    payload.churchName = clampStr(record.selectedChurch.church, 200);
+  }
+  if (record.selectedChurch?.city) {
+    payload.churchCity = clampStr(record.selectedChurch.city, 120);
+  }
+  if (record.selectedChurch?.fullAddress) {
+    payload.churchFullAddress = clampStr(record.selectedChurch.fullAddress, 300);
+  }
+
+  const pastorName =
+    record.selectedPastorOverride?.name || record.selectedChurch?.pastorName;
+  const pastorPhone =
+    record.selectedPastorOverride?.phone || record.selectedChurch?.pastorPhone;
+  if (pastorName) payload.pastorName = clampStr(pastorName, 160);
+  if (pastorPhone) payload.pastorPhone = clampStr(pastorPhone, 40);
+
+  return payload;
+}
+
+function buildMessageCreatePayload(
+  msg: ConversationMessage,
+  atendimentoDocId: string,
+  ownerId: string
+): CloudMessageDoc {
+  const safeText = clampStr(msg.text?.trim() || "[Mensagem sem texto]", 4096);
+  const safeSentAt = clampStr(
+    msg.timestamp && msg.timestamp.length >= 10
+      ? msg.timestamp
+      : new Date().toISOString(),
+    40
+  );
+
+  const payload: CloudMessageDoc = {
+    ownerId,
+    atendimentoId: atendimentoDocId,
+    channel: msg.channel === "pastor" ? "pastor" : "person",
+    direction: msg.direction === "inbound" ? "inbound" : "outbound",
+    text: safeText,
+    deliveryMode:
+      msg.deliveryMode === "cloud_api" ||
+      msg.deliveryMode === "whatsapp_business" ||
+      msg.deliveryMode === "manual_log"
+        ? msg.deliveryMode
+        : "manual_log",
+    sentAtIso: safeSentAt,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (
+    msg.deliveryStatus === "accepted" ||
+    msg.deliveryStatus === "sent" ||
+    msg.deliveryStatus === "delivered" ||
+    msg.deliveryStatus === "read" ||
+    msg.deliveryStatus === "failed"
+  ) {
+    payload.deliveryStatus = msg.deliveryStatus;
+  }
+  if (msg.deliveryError) {
+    payload.deliveryError = clampStr(msg.deliveryError, 600);
+  }
+  if (
+    typeof msg.deliveryErrorCode === "number" &&
+    Number.isFinite(msg.deliveryErrorCode) &&
+    msg.deliveryErrorCode >= 0
+  ) {
+    payload.deliveryErrorCode = Math.floor(msg.deliveryErrorCode);
+  }
+  if (msg.wamid) {
+    payload.wamid = clampStr(msg.wamid, 200);
+  }
+  if (msg.recipientWaId) {
+    payload.recipientWaId = clampStr(msg.recipientWaId, 40);
+  }
+  if (msg.senderLabel) {
+    payload.senderLabel = clampStr(msg.senderLabel, 120);
+  }
+
+  return payload;
+}
+
+// Track which docs and message status hashes have already been synced this session
+const syncedAtendimentoIds = new Set<string>();
+const syncedMessageState = new Map<string, string>();
+
+export function resetCloudSyncCache(): void {
+  syncedAtendimentoIds.clear();
+  syncedMessageState.clear();
+}
+
+export async function syncAtendimentoToCloud(
+  userId: string,
+  record: Atendimento
+): Promise<void> {
+  const safeAtendId = sanitizeFirestoreId(record.id);
+  const atendPath = `users/${userId}/atendimentos/${safeAtendId}`;
+  const atendRef = doc(db, "users", userId, "atendimentos", safeAtendId);
+
+  try {
+    let existsRemote = syncedAtendimentoIds.has(safeAtendId);
+    if (!existsRemote) {
+      const snap = await getDoc(atendRef);
+      existsRemote = snap.exists();
+      if (existsRemote) syncedAtendimentoIds.add(safeAtendId);
+    }
+
+    if (existsRemote) {
+      await updateDoc(
+        atendRef,
+        buildAtendimentoPayload(record, userId, false) as unknown as Record<string, unknown>
+      );
+    } else {
+      await setDoc(
+        atendRef,
+        buildAtendimentoPayload(record, userId, true) as unknown as Record<string, unknown>
+      );
+      syncedAtendimentoIds.add(safeAtendId);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, atendPath);
+  }
+
+  // Sync messages subcollection (person + pastor)
+  const allMessages = [
+    ...(record.personThread ?? []),
+    ...(record.pastorThread ?? []),
+  ];
+  for (const msg of allMessages) {
+    if (!msg.text?.trim() && !msg.imageDataUrl) continue;
+    const safeMsgId = sanitizeFirestoreId(msg.wamid || msg.id);
+    const cacheKey = `${safeAtendId}/${safeMsgId}`;
+    const fingerprint = `${msg.deliveryStatus ?? ""}|${msg.deliveryError ?? ""}|${msg.deliveryErrorCode ?? ""}|${msg.recipientWaId ?? ""}`;
+    if (syncedMessageState.get(cacheKey) === fingerprint) continue;
+
+    const msgPath = `users/${userId}/atendimentos/${safeAtendId}/messages/${safeMsgId}`;
+    const msgRef = doc(
+      db,
+      "users",
+      userId,
+      "atendimentos",
+      safeAtendId,
+      "messages",
+      safeMsgId
+    );
+    try {
+      const alreadySynced = syncedMessageState.has(cacheKey);
+      if (alreadySynced) {
+        await updateDoc(msgRef, {
+          ...(msg.deliveryStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
+          ...(msg.deliveryError ? { deliveryError: clampStr(msg.deliveryError, 600) } : {}),
+          ...(typeof msg.deliveryErrorCode === "number"
+            ? { deliveryErrorCode: Math.floor(msg.deliveryErrorCode) }
+            : {}),
+          ...(msg.recipientWaId ? { recipientWaId: clampStr(msg.recipientWaId, 40) } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const snap = await getDoc(msgRef);
+        if (snap.exists()) {
+          await updateDoc(msgRef, {
+            ...(msg.deliveryStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
+            ...(msg.deliveryError ? { deliveryError: clampStr(msg.deliveryError, 600) } : {}),
+            ...(typeof msg.deliveryErrorCode === "number"
+              ? { deliveryErrorCode: Math.floor(msg.deliveryErrorCode) }
+              : {}),
+            ...(msg.recipientWaId ? { recipientWaId: clampStr(msg.recipientWaId, 40) } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(
+            msgRef,
+            buildMessageCreatePayload(msg, safeAtendId, userId) as unknown as Record<string, unknown>
+          );
+        }
+      }
+      syncedMessageState.set(cacheKey, fingerprint);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, msgPath);
+    }
+  }
+}
+
+export async function loadCloudAtendimentos(
+  userId: string,
+  directory: ChurchDirectoryEntry[]
+): Promise<Atendimento[]> {
+  const atendColPath = `users/${userId}/atendimentos`;
+  const cutoffMs = Date.now() - RETENTION_MS;
+  let atendDocs;
+  try {
+    const q = query(
+      collection(db, "users", userId, "atendimentos"),
+      where("ownerId", "==", userId),
+      limit(150)
+    );
+    atendDocs = await getDocs(q);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, atendColPath);
+  }
+
+  const results: Atendimento[] = [];
+
+  for (const docSnap of atendDocs.docs) {
+    const data = docSnap.data() as CloudAtendimentoDoc;
+    const safeAtendId = docSnap.id;
+    syncedAtendimentoIds.add(safeAtendId);
+
+    const createdAtIso = toIsoStringSafe(
+      data.createdAt,
+      new Date().toISOString()
+    );
+    const updatedAtIso = toIsoStringSafe(data.updatedAt, createdAtIso);
+
+    // Load messages subcollection bounded to 250 per atendimento
+    const msgColPath = `users/${userId}/atendimentos/${safeAtendId}/messages`;
+    const personThread: ConversationMessage[] = [];
+    const pastorThread: ConversationMessage[] = [];
+
+    try {
+      const msgQuery = query(
+        collection(db, "users", userId, "atendimentos", safeAtendId, "messages"),
+        where("ownerId", "==", userId),
+        limit(250)
+      );
+      const msgSnaps = await getDocs(msgQuery);
+      for (const mSnap of msgSnaps.docs) {
+        const m = mSnap.data() as CloudMessageDoc;
+        const convMsg: ConversationMessage = {
+          id: m.wamid || mSnap.id,
+          channel: m.channel,
+          direction: m.direction,
+          text: m.text,
+          timestamp: m.sentAtIso || toIsoStringSafe(m.createdAt, createdAtIso),
+          deliveryMode: m.deliveryMode,
+          ...(m.deliveryStatus ? { deliveryStatus: m.deliveryStatus } : {}),
+          ...(m.deliveryError ? { deliveryError: m.deliveryError } : {}),
+          ...(typeof m.deliveryErrorCode === "number"
+            ? { deliveryErrorCode: m.deliveryErrorCode }
+            : {}),
+          ...(m.wamid ? { wamid: m.wamid } : {}),
+          ...(m.recipientWaId ? { recipientWaId: m.recipientWaId } : {}),
+          ...(m.senderLabel ? { senderLabel: m.senderLabel } : {}),
+        };
+        const cacheKey = `${safeAtendId}/${mSnap.id}`;
+        const fp = `${m.deliveryStatus ?? ""}|${m.deliveryError ?? ""}|${m.deliveryErrorCode ?? ""}|${m.recipientWaId ?? ""}`;
+        syncedMessageState.set(cacheKey, fp);
+
+        if (convMsg.channel === "pastor") {
+          pastorThread.push(convMsg);
+        } else {
+          personThread.push(convMsg);
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, msgColPath);
+    }
+
+    const sortAsc = (a: ConversationMessage, b: ConversationMessage) =>
+      (new Date(a.timestamp).getTime() || 0) -
+      (new Date(b.timestamp).getTime() || 0);
+    personThread.sort(sortAsc);
+    pastorThread.sort(sortAsc);
+
+    const matchedChurch = data.churchId
+      ? directory.find((c) => c.id === data.churchId)
+      : undefined;
+
+    const record: Atendimento = {
+      id: safeAtendId,
+      createdAt: createdAtIso,
+      updatedAt: updatedAtIso,
+      status: data.status,
+      activeStep: data.activeStep,
+      personName: data.personName,
+      personPhone: data.personPhone,
+      personCity: data.personCity,
+      personNeighborhood: data.personNeighborhood,
+      personAddress: data.personAddress,
+      personCep: data.personCep,
+      personLocationQuery: data.personLocationQuery,
+      initialSummary: data.initialSummary,
+      selectedChurch: matchedChurch,
+      personMessage: data.personMessage,
+      pastorMessage: data.pastorMessage,
+      rawConversationText: data.rawConversationText,
+      organizedSummary: data.organizedSummary,
+      formattedWhatsappReport: data.formattedWhatsappReport,
+      unreadPersonCount: data.unreadPersonCount,
+      unreadPastorCount: data.unreadPastorCount,
+      personThread,
+      pastorThread,
+    };
+
+    // Always include records within at least 90 days (and keep older ones visible until manually pruned)
+    if (getRecordLatestTimestampMs(record) >= cutoffMs || results.length < 150) {
+      results.push(record);
+    }
+  }
+
+  results.sort(
+    (a, b) => getRecordLatestTimestampMs(b) - getRecordLatestTimestampMs(a)
+  );
+  return results;
+}
+
+function mergeThreads(
+  localThread: ConversationMessage[] = [],
+  cloudThread: ConversationMessage[] = []
+): ConversationMessage[] {
+  const byKey = new Map<string, ConversationMessage>();
+  const keyOf = (m: ConversationMessage) => m.wamid || m.id;
+
+  for (const m of [...cloudThread, ...localThread]) {
+    const key = keyOf(m);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, m);
+      continue;
+    }
+    const prevRank = prev.deliveryStatus ? DELIVERY_RANK[prev.deliveryStatus] : 0;
+    const nextRank = m.deliveryStatus ? DELIVERY_RANK[m.deliveryStatus] : 0;
+    const winner = nextRank >= prevRank ? m : prev;
+    byKey.set(key, {
+      ...prev,
+      ...winner,
+      imageDataUrl: m.imageDataUrl || prev.imageDataUrl,
+    });
+  }
+
+  return Array.from(byKey.values()).sort(
+    (a, b) =>
+      (new Date(a.timestamp).getTime() || 0) -
+      (new Date(b.timestamp).getTime() || 0)
+  );
+}
+
+export function mergeLocalAndCloudAtendimentos(
+  localList: Atendimento[],
+  cloudList: Atendimento[]
+): { merged: Atendimento[]; needsUpload: Atendimento[] } {
+  const byId = new Map<string, Atendimento>();
+  const cloudById = new Map<string, Atendimento>();
+  for (const c of cloudList) {
+    cloudById.set(sanitizeFirestoreId(c.id), c);
+    byId.set(sanitizeFirestoreId(c.id), c);
+  }
+
+  const needsUpload: Atendimento[] = [];
+
+  for (const loc of localList) {
+    const safeId = sanitizeFirestoreId(loc.id);
+    const cloud = cloudById.get(safeId);
+    if (!cloud) {
+      byId.set(safeId, loc);
+      needsUpload.push(loc);
+      continue;
+    }
+
+    const locMs = new Date(loc.updatedAt).getTime() || 0;
+    const cloudMs = new Date(cloud.updatedAt).getTime() || 0;
+    const base = locMs >= cloudMs ? loc : cloud;
+
+    const mergedPerson = mergeThreads(loc.personThread, cloud.personThread);
+    const mergedPastor = mergeThreads(loc.pastorThread, cloud.pastorThread);
+
+    const mergedItem: Atendimento = {
+      ...cloud,
+      ...base,
+      id: loc.id,
+      screenshotDataUrl: loc.screenshotDataUrl,
+      screenshotFileName: loc.screenshotFileName,
+      reportScreenshotDataUrl: loc.reportScreenshotDataUrl,
+      reportScreenshotFileName: loc.reportScreenshotFileName,
+      selectedChurch: loc.selectedChurch || cloud.selectedChurch,
+      selectedPastorOverride:
+        loc.selectedPastorOverride || cloud.selectedPastorOverride,
+      personThread: mergedPerson,
+      pastorThread: mergedPastor,
+    };
+
+    byId.set(safeId, mergedItem);
+
+    const localHasNewerMessages =
+      mergedPerson.length > (cloud.personThread?.length ?? 0) ||
+      mergedPastor.length > (cloud.pastorThread?.length ?? 0);
+    if (locMs > cloudMs || localHasNewerMessages) {
+      needsUpload.push(mergedItem);
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => getRecordLatestTimestampMs(b) - getRecordLatestTimestampMs(a)
+  );
+  return { merged, needsUpload };
+}
+
+export async function deleteCloudAtendimento(
+  userId: string,
+  atendimentoId: string
+): Promise<void> {
+  const safeAtendId = sanitizeFirestoreId(atendimentoId);
+  const atendPath = `users/${userId}/atendimentos/${safeAtendId}`;
+  try {
+    const msgQuery = query(
+      collection(db, "users", userId, "atendimentos", safeAtendId, "messages"),
+      where("ownerId", "==", userId),
+      limit(400)
+    );
+    const msgSnaps = await getDocs(msgQuery);
+    if (!msgSnaps.empty) {
+      const batch = writeBatch(db);
+      for (const mDoc of msgSnaps.docs) {
+        batch.delete(mDoc.ref);
+      }
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, "users", userId, "atendimentos", safeAtendId));
+    syncedAtendimentoIds.delete(safeAtendId);
+    for (const k of Array.from(syncedMessageState.keys())) {
+      if (k.startsWith(`${safeAtendId}/`)) syncedMessageState.delete(k);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, atendPath);
+  }
+}

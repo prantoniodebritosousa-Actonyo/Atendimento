@@ -1,0 +1,307 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidStatus(status) {
+      return status in [
+        'Novo',
+        'Em Acolhimento',
+        'Igreja Definida',
+        'Pastor Acionado',
+        'Concluído'
+      ];
+    }
+
+    function isValidChannel(channel) {
+      return channel in ['person', 'pastor'];
+    }
+
+    function isValidDirection(direction) {
+      return direction in ['outbound', 'inbound'];
+    }
+
+    function isValidDeliveryMode(mode) {
+      return mode in ['cloud_api', 'whatsapp_business', 'manual_log'];
+    }
+
+    function isValidDeliveryStatus(status) {
+      return status in ['accepted', 'sent', 'delivered', 'read', 'failed'];
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidAtendimento(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'personName',
+          'personPhone',
+          'personCity',
+          'personNeighborhood',
+          'personAddress',
+          'personCep',
+          'personLocationQuery',
+          'initialSummary',
+          'status',
+          'activeStep',
+          'personMessage',
+          'pastorMessage',
+          'rawConversationText',
+          'organizedSummary',
+          'formattedWhatsappReport',
+          'unreadPersonCount',
+          'unreadPastorCount',
+          'retentionDays',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'personName',
+          'personPhone',
+          'personCity',
+          'personNeighborhood',
+          'personAddress',
+          'personCep',
+          'personLocationQuery',
+          'initialSummary',
+          'status',
+          'activeStep',
+          'churchId',
+          'churchName',
+          'churchCity',
+          'churchFullAddress',
+          'pastorName',
+          'pastorPhone',
+          'personMessage',
+          'pastorMessage',
+          'rawConversationText',
+          'organizedSummary',
+          'formattedWhatsappReport',
+          'unreadPersonCount',
+          'unreadPastorCount',
+          'retentionDays',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.personName is string && data.personName.size() <= 160
+        && data.personPhone is string && data.personPhone.size() <= 40
+        && data.personCity is string && data.personCity.size() <= 120
+        && data.personNeighborhood is string && data.personNeighborhood.size() <= 120
+        && data.personAddress is string && data.personAddress.size() <= 260
+        && data.personCep is string && data.personCep.size() <= 20
+        && data.personLocationQuery is string && data.personLocationQuery.size() <= 260
+        && data.initialSummary is string && data.initialSummary.size() <= 4000
+        && data.status is string && isValidStatus(data.status)
+        && data.activeStep is int && data.activeStep >= 1 && data.activeStep <= 4
+        && isOptionalString(data, 'churchId', 120)
+        && isOptionalString(data, 'churchName', 200)
+        && isOptionalString(data, 'churchCity', 120)
+        && isOptionalString(data, 'churchFullAddress', 300)
+        && isOptionalString(data, 'pastorName', 160)
+        && isOptionalString(data, 'pastorPhone', 40)
+        && data.personMessage is string && data.personMessage.size() <= 4000
+        && data.pastorMessage is string && data.pastorMessage.size() <= 4000
+        && data.rawConversationText is string && data.rawConversationText.size() <= 8000
+        && data.organizedSummary is string && data.organizedSummary.size() <= 4000
+        && data.formattedWhatsappReport is string && data.formattedWhatsappReport.size() <= 8000
+        && data.unreadPersonCount is int && data.unreadPersonCount >= 0 && data.unreadPersonCount <= 100000
+        && data.unreadPastorCount is int && data.unreadPastorCount >= 0 && data.unreadPastorCount <= 100000
+        && data.retentionDays is int && data.retentionDays >= 90 && data.retentionDays <= 3650
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversationMessage(data, userId, atendimentoId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'atendimentoId',
+          'channel',
+          'direction',
+          'text',
+          'deliveryMode',
+          'sentAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'atendimentoId',
+          'channel',
+          'direction',
+          'text',
+          'deliveryMode',
+          'deliveryStatus',
+          'deliveryError',
+          'deliveryErrorCode',
+          'wamid',
+          'recipientWaId',
+          'senderLabel',
+          'sentAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.atendimentoId is string
+        && isValidId(data.atendimentoId)
+        && data.atendimentoId == atendimentoId
+        && data.channel is string && isValidChannel(data.channel)
+        && data.direction is string && isValidDirection(data.direction)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 4096
+        && data.deliveryMode is string && isValidDeliveryMode(data.deliveryMode)
+        && (!('deliveryStatus' in data) || (data.deliveryStatus is string && isValidDeliveryStatus(data.deliveryStatus)))
+        && isOptionalString(data, 'deliveryError', 600)
+        && isOptionalInt(data, 'deliveryErrorCode', 0, 9999999)
+        && isOptionalString(data, 'wamid', 200)
+        && isOptionalString(data, 'recipientWaId', 40)
+        && isOptionalString(data, 'senderLabel', 120)
+        && data.sentAtIso is string && data.sentAtIso.size() >= 10 && data.sentAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function parentAtendimentoOwned(userId, atendimentoId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/atendimentos/$(atendimentoId))
+        && get(/databases/$(database)/documents/users/$(userId)/atendimentos/$(atendimentoId)).data.ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/atendimentos/{atendimentoId} {
+      allow get: if isOwner(userId) && isValidId(atendimentoId) && existing().ownerId == request.auth.uid;
+
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(atendimentoId)
+        && isValidAtendimento(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(atendimentoId)
+        && isValidAtendimento(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: update atendimento workflow fields, drafts, church, or unread counters
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'personName',
+            'personPhone',
+            'personCity',
+            'personNeighborhood',
+            'personAddress',
+            'personCep',
+            'personLocationQuery',
+            'initialSummary',
+            'status',
+            'activeStep',
+            'churchId',
+            'churchName',
+            'churchCity',
+            'churchFullAddress',
+            'pastorName',
+            'pastorPhone',
+            'personMessage',
+            'pastorMessage',
+            'rawConversationText',
+            'organizedSummary',
+            'formattedWhatsappReport',
+            'unreadPersonCount',
+            'unreadPastorCount',
+            'retentionDays',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(atendimentoId) && existing().ownerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId)
+          && isValidId(atendimentoId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid
+          && parentAtendimentoOwned(userId, atendimentoId);
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && parentAtendimentoOwned(userId, atendimentoId);
+
+        allow create: if isOwner(userId)
+          && isValidId(atendimentoId)
+          && isValidId(messageId)
+          && isValidConversationMessage(incoming(), userId, atendimentoId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentAtendimentoOwned(userId, atendimentoId);
+
+        allow update: if isOwner(userId)
+          && isValidId(atendimentoId)
+          && isValidId(messageId)
+          && isValidConversationMessage(incoming(), userId, atendimentoId)
+          && existing().ownerId == request.auth.uid
+          && existing().atendimentoId == atendimentoId
+          && incoming().ownerId == existing().ownerId
+          && incoming().atendimentoId == existing().atendimentoId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'deliveryStatus',
+            'deliveryError',
+            'deliveryErrorCode',
+            'recipientWaId',
+            'updatedAt'
+          ])
+          && parentAtendimentoOwned(userId, atendimentoId);
+
+        allow delete: if isOwner(userId)
+          && isValidId(atendimentoId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid
+          && parentAtendimentoOwned(userId, atendimentoId);
+      }
+    }
+  }
+}

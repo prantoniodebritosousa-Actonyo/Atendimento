@@ -10,6 +10,38 @@ const WHATSAPP_INBOX_PATH = process.env.VERCEL
   ? path.join("/tmp", ".whatsapp-inbox.json")
   : path.join(process.cwd(), ".whatsapp-inbox.json");
 
+const WHATSAPP_STATUS_PATH = process.env.VERCEL
+  ? path.join("/tmp", ".whatsapp-statuses.json")
+  : path.join(process.cwd(), ".whatsapp-statuses.json");
+
+const WHATSAPP_META_PATH = process.env.VERCEL
+  ? path.join("/tmp", ".whatsapp-meta.json")
+  : path.join(process.cwd(), ".whatsapp-meta.json");
+
+interface WhatsAppWebhookMeta {
+  lastWebhookAt?: string;
+}
+
+function loadWhatsAppMeta(): WhatsAppWebhookMeta {
+  try {
+    if (!fs.existsSync(WHATSAPP_META_PATH)) return {};
+    const parsed = JSON.parse(fs.readFileSync(WHATSAPP_META_PATH, "utf-8"));
+    return parsed && typeof parsed === "object"
+      ? (parsed as WhatsAppWebhookMeta)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveWhatsAppMeta(meta: WhatsAppWebhookMeta): void {
+  try {
+    fs.writeFileSync(WHATSAPP_META_PATH, JSON.stringify(meta, null, 2), "utf-8");
+  } catch {
+    // ignore disk write issues gracefully
+  }
+}
+
 export interface WhatsAppInboxEvent {
   id: string;
   fromDigits: string;
@@ -18,6 +50,17 @@ export interface WhatsAppInboxEvent {
   timestamp: string;
   receivedAt: string;
   mediaType?: string;
+}
+
+export interface WhatsAppStatusEvent {
+  wamid: string;
+  recipientDigits: string;
+  status: "accepted" | "sent" | "delivered" | "read" | "failed";
+  timestamp: string;
+  receivedAt: string;
+  errorCode?: number;
+  errorTitle?: string;
+  errorMessage?: string;
 }
 
 function loadWhatsAppInbox(): WhatsAppInboxEvent[] {
@@ -40,6 +83,76 @@ function saveWhatsAppInbox(items: WhatsAppInboxEvent[]): void {
     );
   } catch {
     // ignore disk write issues gracefully
+  }
+}
+
+function loadWhatsAppStatuses(): WhatsAppStatusEvent[] {
+  try {
+    if (!fs.existsSync(WHATSAPP_STATUS_PATH)) return [];
+    const raw = fs.readFileSync(WHATSAPP_STATUS_PATH, "utf-8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WhatsAppStatusEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWhatsAppStatuses(items: WhatsAppStatusEvent[]): void {
+  try {
+    fs.writeFileSync(
+      WHATSAPP_STATUS_PATH,
+      JSON.stringify(items.slice(-500), null, 2),
+      "utf-8"
+    );
+  } catch {
+    // ignore disk write issues gracefully
+  }
+}
+
+function translateMetaWhatsAppError(
+  code?: number,
+  fallbackTitle?: string,
+  fallbackDetails?: string
+): string {
+  switch (code) {
+    case 131047:
+      return "Janela de 24h fechada: o contato não respondeu seu número da API nas últimas 24h. Envie um modelo aprovado (template) ou abra no WA Business.";
+    case 131030:
+      return "Número não autorizado no modo de teste da Meta: adicione este telefone na lista de destinatários permitidos na Meta ou ative o número de produção.";
+    case 131026:
+      return "Mensagem não entregável: confira se o número tem WhatsApp, DDD e 9º dígito corretos, ou se o destinatário bloqueou a conta.";
+    case 131042:
+      return "Pendência de faturamento/pagamento na conta do WhatsApp Business na Meta.";
+    case 131048:
+      return "Limite de taxa de spam atingido pela conta na Meta. Aguarde antes de enviar novamente.";
+    case 131051:
+      return "Tipo de mensagem não suportado pela Meta para este destinatário.";
+    case 131056:
+      return "Muitas mensagens seguidas para o mesmo contato em pouco tempo.";
+    case 130472:
+      return "A Meta restringiu a entrega de marketing/teste para este número.";
+    case 132000:
+    case 132001:
+      return "Modelo (template) não encontrado ou idioma diferente do aprovado na Meta.";
+    case 132012:
+      return "Parâmetros do modelo (template) incorretos.";
+    case 132015:
+    case 132016:
+      return "Modelo (template) pausado ou desativado pela Meta.";
+    case 131000:
+      return "Erro interno temporário da Meta ao entregar a mensagem.";
+    case 131009:
+      return "Parâmetro ou número de telefone inválido enviado à Meta.";
+    case 133010:
+      return "Número de telefone remetente ainda não registrado na Cloud API da Meta.";
+    case 190:
+      return "Token de acesso (WHATSAPP_ACCESS_TOKEN) expirado ou inválido na Meta.";
+    case 100:
+      return "Parâmetro inválido ou ID do número (WHATSAPP_PHONE_NUMBER_ID) incorreto.";
+    default: {
+      const detail = [fallbackTitle, fallbackDetails].filter(Boolean).join(" — ");
+      return detail || "A Meta recusou a entrega da mensagem.";
+    }
   }
 }
 
@@ -935,10 +1048,11 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
   // 4. WhatsApp Business Cloud API + Webhook Inbox + Real-time SSE Stream
   const inboxEvents: WhatsAppInboxEvent[] = loadWhatsAppInbox();
   const inboxIds = new Set(inboxEvents.map((e) => e.id));
+  const statusEvents: WhatsAppStatusEvent[] = loadWhatsAppStatuses();
   const sseClients = new Set<ExpressResponse>();
 
-  const broadcastInboxEvent = (evt: WhatsAppInboxEvent) => {
-    const payload = `data: ${JSON.stringify(evt)}\n\n`;
+  const broadcastSsePayload = (payloadObj: Record<string, unknown>) => {
+    const payload = `data: ${JSON.stringify(payloadObj)}\n\n`;
     for (const client of sseClients) {
       try {
         client.write(payload);
@@ -946,6 +1060,78 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         sseClients.delete(client);
       }
     }
+  };
+
+  const broadcastInboxEvent = (evt: WhatsAppInboxEvent) => {
+    broadcastSsePayload({ eventType: "message", ...evt });
+  };
+
+  const broadcastStatusEvent = (evt: WhatsAppStatusEvent) => {
+    broadcastSsePayload({ eventType: "status", ...evt });
+  };
+
+  const STATUS_RANK: Record<WhatsAppStatusEvent["status"], number> = {
+    accepted: 1,
+    sent: 2,
+    delivered: 3,
+    read: 4,
+    failed: 5,
+  };
+
+  let webhookMeta: WhatsAppWebhookMeta = loadWhatsAppMeta();
+
+  const syncInboxFromDisk = (): WhatsAppInboxEvent[] => {
+    const diskEvents = loadWhatsAppInbox();
+    const byId = new Map<string, WhatsAppInboxEvent>();
+    for (const evt of [...diskEvents, ...inboxEvents]) {
+      if (evt?.id) byId.set(evt.id, evt);
+    }
+    const merged = Array.from(byId.values()).sort((a, b) => {
+      const ta = new Date(a.timestamp || a.receivedAt).getTime() || 0;
+      const tb = new Date(b.timestamp || b.receivedAt).getTime() || 0;
+      return ta - tb;
+    });
+    inboxEvents.length = 0;
+    inboxIds.clear();
+    for (const evt of merged.slice(-500)) {
+      inboxEvents.push(evt);
+      inboxIds.add(evt.id);
+    }
+    return inboxEvents;
+  };
+
+  const syncStatusesFromDisk = (): WhatsAppStatusEvent[] => {
+    const diskStatuses = loadWhatsAppStatuses();
+    const byWamid = new Map<string, WhatsAppStatusEvent>();
+    for (const st of [...diskStatuses, ...statusEvents]) {
+      if (!st?.wamid) continue;
+      const prev = byWamid.get(st.wamid);
+      if (!prev || STATUS_RANK[st.status] >= STATUS_RANK[prev.status]) {
+        byWamid.set(st.wamid, st);
+      }
+    }
+    const merged = Array.from(byWamid.values()).slice(-500);
+    statusEvents.length = 0;
+    statusEvents.push(...merged);
+    return statusEvents;
+  };
+
+  const upsertStatusEvent = (evt: WhatsAppStatusEvent) => {
+    const idx = statusEvents.findIndex((s) => s.wamid === evt.wamid);
+    if (idx >= 0) {
+      const prev = statusEvents[idx];
+      if (STATUS_RANK[evt.status] >= STATUS_RANK[prev.status]) {
+        statusEvents[idx] = evt;
+      } else {
+        return;
+      }
+    } else {
+      statusEvents.push(evt);
+      if (statusEvents.length > 500) {
+        statusEvents.shift();
+      }
+    }
+    broadcastStatusEvent(evt);
   };
 
   const getWhatsAppVerifyToken = (): string =>
@@ -969,11 +1155,120 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
     });
   });
 
+  app.get("/api/whatsapp/diagnostics", async (_req, res) => {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const mergedStatuses = syncStatusesFromDisk();
+    const mergedInbox = syncInboxFromDisk();
+    const diskMeta = loadWhatsAppMeta();
+    const lastWebhookAt = diskMeta.lastWebhookAt || webhookMeta.lastWebhookAt;
+    const recentInbox = mergedInbox
+      .slice(-15)
+      .reverse()
+      .map((m) => ({
+        id: m.id,
+        fromDigits: m.fromDigits,
+        contactName: m.contactName,
+        text: m.text,
+        timestamp: m.timestamp,
+        receivedAt: m.receivedAt,
+      }));
+
+    if (!token || !phoneNumberId) {
+      res.status(200).json({
+        ok: false,
+        error: "WHATSAPP_ACCESS_TOKEN ou WHATSAPP_PHONE_NUMBER_ID ausente no servidor.",
+        recentStatuses: mergedStatuses.slice(-15).reverse(),
+        recentInboxCount: mergedInbox.length,
+        lastWebhookAt,
+        recentInbox,
+      });
+      return;
+    }
+
+    try {
+      const fields = [
+        "display_phone_number",
+        "verified_name",
+        "quality_rating",
+        "code_verification_status",
+        "account_mode",
+        "platform_type",
+        "messaging_limit_tier",
+        "status",
+      ].join(",");
+
+      const metaRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}?fields=${encodeURIComponent(fields)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const metaJson = (await metaRes.json().catch(() => ({}))) as {
+        display_phone_number?: string;
+        verified_name?: string;
+        quality_rating?: string;
+        code_verification_status?: string;
+        account_mode?: string;
+        platform_type?: string;
+        messaging_limit_tier?: string;
+        status?: string;
+        error?: { code?: number; message?: string };
+      };
+
+      if (!metaRes.ok) {
+        res.status(200).json({
+          ok: false,
+          error: translateMetaWhatsAppError(
+            metaJson.error?.code,
+            metaJson.error?.message
+          ),
+          recentStatuses: mergedStatuses.slice(-15).reverse(),
+          recentInboxCount: mergedInbox.length,
+          lastWebhookAt,
+          recentInbox,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        phoneNumber: {
+          displayPhoneNumber: metaJson.display_phone_number,
+          verifiedName: metaJson.verified_name,
+          qualityRating: metaJson.quality_rating,
+          codeVerificationStatus: metaJson.code_verification_status,
+          accountMode: metaJson.account_mode,
+          platformType: metaJson.platform_type,
+          messagingLimitTier: metaJson.messaging_limit_tier,
+          status: metaJson.status,
+        },
+        recentStatuses: mergedStatuses.slice(-15).reverse(),
+        recentInboxCount: mergedInbox.length,
+        lastWebhookAt,
+        recentInbox,
+      });
+    } catch (err) {
+      res.status(200).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Erro ao consultar Meta Graph API: ${err.message}`
+            : "Erro ao consultar Meta Graph API.",
+        recentStatuses: mergedStatuses.slice(-15).reverse(),
+        recentInboxCount: mergedInbox.length,
+        lastWebhookAt,
+        recentInbox,
+      });
+    }
+  });
+
   app.get("/api/whatsapp/inbox", (req, res) => {
     const since = typeof req.query.since === "string" ? req.query.since : "";
     const sinceMs = since ? new Date(since).getTime() : 0;
-    const diskEvents = loadWhatsAppInbox();
-    const source = diskEvents.length > inboxEvents.length ? diskEvents : inboxEvents;
+    const source = syncInboxFromDisk();
     const items =
       sinceMs > 0
         ? source.filter(
@@ -982,7 +1277,11 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               new Date(e.timestamp).getTime() > sinceMs
           )
         : source.slice(-200);
-    res.json({ messages: items });
+
+    const statusSource = syncStatusesFromDisk();
+    const statusItems = statusSource.slice(-200);
+
+    res.json({ messages: items, statuses: statusItems });
   });
 
   app.get("/api/whatsapp/stream", (req, res) => {
@@ -1050,9 +1349,27 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
 
   app.post(["/api/whatsapp/webhook", "/webhook"], (req, res) => {
     try {
-      const body = req.body as Record<string, unknown> | undefined;
+      syncInboxFromDisk();
+      syncStatusesFromDisk();
+      webhookMeta = {
+        ...webhookMeta,
+        lastWebhookAt: new Date().toISOString(),
+      };
+      saveWhatsAppMeta(webhookMeta);
+
+      let parsedBody: unknown = req.body;
+      if (typeof parsedBody === "string") {
+        try {
+          parsedBody = JSON.parse(parsedBody);
+        } catch {
+          parsedBody = {};
+        }
+      }
+      const body = parsedBody as Record<string, unknown> | undefined;
       const entries = Array.isArray(body?.entry) ? body.entry : [];
       let added = false;
+
+      let addedStatuses = false;
 
       for (const entry of entries) {
         const changes = Array.isArray((entry as Record<string, unknown>)?.changes)
@@ -1063,6 +1380,81 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
             | Record<string, unknown>
             | undefined;
           if (!value) continue;
+
+          // Process delivery status callbacks (sent / delivered / read / failed)
+          const statuses = Array.isArray(value.statuses)
+            ? (value.statuses as Array<Record<string, unknown>>)
+            : [];
+          for (const st of statuses) {
+            const wamid = String(st.id ?? "").trim();
+            const rawStatus = String(st.status ?? "").trim().toLowerCase();
+            if (
+              !wamid ||
+              !["sent", "delivered", "read", "failed"].includes(rawStatus)
+            ) {
+              continue;
+            }
+            const recipientDigits = String(st.recipient_id ?? "").replace(
+              /\D/g,
+              ""
+            );
+            const tsNum = Number(st.timestamp ?? 0);
+            const isoTs =
+              tsNum > 0
+                ? new Date(tsNum * 1000).toISOString()
+                : new Date().toISOString();
+            const errors = Array.isArray(st.errors)
+              ? (st.errors as Array<Record<string, unknown>>)
+              : [];
+            const firstErr = errors[0];
+            const errorCode =
+              typeof firstErr?.code === "number" ? firstErr.code : undefined;
+            const errorTitle =
+              typeof firstErr?.title === "string" ? firstErr.title : undefined;
+            const errorDetails =
+              typeof (firstErr?.error_data as Record<string, unknown> | undefined)
+                ?.details === "string"
+                ? String(
+                    (firstErr?.error_data as Record<string, unknown>).details
+                  )
+                : typeof firstErr?.message === "string"
+                  ? firstErr.message
+                  : undefined;
+
+            const statusEvt: WhatsAppStatusEvent = {
+              wamid,
+              recipientDigits,
+              status: rawStatus as WhatsAppStatusEvent["status"],
+              timestamp: isoTs,
+              receivedAt: new Date().toISOString(),
+              errorCode,
+              errorTitle,
+              errorMessage:
+                rawStatus === "failed"
+                  ? translateMetaWhatsAppError(
+                      errorCode,
+                      errorTitle,
+                      errorDetails
+                    )
+                  : undefined,
+            };
+
+            if (rawStatus === "failed") {
+              console.warn(
+                "WhatsApp delivery failed:",
+                JSON.stringify({
+                  wamid,
+                  recipientDigits,
+                  errorCode,
+                  errorTitle,
+                  errorDetails,
+                })
+              );
+            }
+
+            upsertStatusEvent(statusEvt);
+            addedStatuses = true;
+          }
 
           const contacts = Array.isArray(value.contacts)
             ? (value.contacts as Array<Record<string, unknown>>)
@@ -1085,7 +1477,10 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               `wa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             if (inboxIds.has(id)) continue;
 
-            const fromDigits = String(msg.from ?? "").replace(/\D/g, "");
+            const rawFrom =
+              String(msg.from ?? "").replace(/\D/g, "") ||
+              String(contacts[0]?.wa_id ?? "").replace(/\D/g, "");
+            const fromDigits = rawFrom;
             if (!fromDigits) continue;
 
             const msgType = String(msg.type ?? "text");
@@ -1116,6 +1511,24 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               text = caption ? `[Imagem] ${caption}` : "[Imagem recebida no WhatsApp]";
             } else if (msgType === "audio") {
               text = "[Áudio recebido no WhatsApp]";
+            } else if (msgType === "video") {
+              const caption = String(
+                (msg.video as Record<string, unknown> | undefined)?.caption ?? ""
+              ).trim();
+              text = caption ? `[Vídeo] ${caption}` : "[Vídeo recebido no WhatsApp]";
+            } else if (msgType === "sticker") {
+              text = "[Figurinha recebida no WhatsApp]";
+            } else if (msgType === "location") {
+              const loc = msg.location as Record<string, unknown> | undefined;
+              const label = String(loc?.name ?? loc?.address ?? "").trim();
+              text = label
+                ? `[Localização] ${label}`
+                : "[Localização recebida no WhatsApp]";
+            } else if (msgType === "reaction") {
+              const emoji = String(
+                (msg.reaction as Record<string, unknown> | undefined)?.emoji ?? ""
+              ).trim();
+              text = emoji ? `[Reação] ${emoji}` : "";
             } else if (msgType === "document") {
               const caption = String(
                 (msg.document as Record<string, unknown> | undefined)?.caption ??
@@ -1160,6 +1573,9 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
       if (added) {
         saveWhatsAppInbox(inboxEvents);
       }
+      if (addedStatuses) {
+        saveWhatsAppStatuses(statusEvents);
+      }
       res.status(200).json({ ok: true });
     } catch (err) {
       console.error("Webhook error:", err);
@@ -1169,16 +1585,19 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
 
   app.post("/api/whatsapp/send", async (req, res) => {
     try {
-      const { toPhone, text } = req.body ?? {};
-      if (typeof toPhone !== "string" || typeof text !== "string") {
+      const { toPhone, text, templateName, templateLanguage } = req.body ?? {};
+      if (typeof toPhone !== "string") {
         res
           .status(400)
-          .json({ error: "Informe o telefone de destino e a mensagem." });
+          .json({ error: "Informe o telefone de destino." });
         return;
       }
       const digits = normalizeBrWhatsAppDigits(toPhone);
-      const cleanText = text.trim();
-      if (digits.length < 10 || !cleanText) {
+      const isTemplateSend =
+        typeof templateName === "string" && templateName.trim().length > 0;
+      const cleanText = typeof text === "string" ? text.trim() : "";
+
+      if (digits.length < 10 || (!isTemplateSend && !cleanText)) {
         res
           .status(400)
           .json({ error: "Número de WhatsApp inválido ou mensagem vazia." });
@@ -1195,15 +1614,26 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         return;
       }
 
-      const graphRes = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
+      const cleanTemplateName = isTemplateSend ? templateName.trim() : "";
+      const langCode =
+        typeof templateLanguage === "string" && templateLanguage.trim()
+          ? templateLanguage.trim()
+          : cleanTemplateName === "hello_world"
+            ? "en_US"
+            : "pt_BR";
+
+      const payload = isTemplateSend
+        ? {
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to: digits,
+            type: "template",
+            template: {
+              name: cleanTemplateName,
+              language: { code: langCode },
+            },
+          }
+        : {
             messaging_product: "whatsapp",
             recipient_type: "individual",
             to: digits,
@@ -1212,28 +1642,73 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
               preview_url: true,
               body: cleanText,
             },
-          }),
+          };
+
+      const graphRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
           signal: AbortSignal.timeout(15000),
         }
       );
 
       const graphJson = (await graphRes.json().catch(() => ({}))) as {
-        messages?: Array<{ id?: string }>;
-        error?: { message?: string };
+        contacts?: Array<{ input?: string; wa_id?: string }>;
+        messages?: Array<{ id?: string; message_status?: string }>;
+        error?: {
+          code?: number;
+          message?: string;
+          error_data?: { details?: string };
+        };
       };
 
       if (!graphRes.ok) {
         res.status(graphRes.status).json({
-          error:
-            graphJson.error?.message ||
-            "Não foi possível enviar pela API do WhatsApp Business.",
+          errorCode: graphJson.error?.code,
+          error: translateMetaWhatsAppError(
+            graphJson.error?.code,
+            graphJson.error?.message,
+            graphJson.error?.error_data?.details
+          ),
         });
         return;
       }
 
+      const wamid = graphJson.messages?.[0]?.id ?? "";
+      const waId = graphJson.contacts?.[0]?.wa_id ?? digits;
+      const messageStatus = (
+        graphJson.messages?.[0]?.message_status || "accepted"
+      ).toLowerCase();
+
+      if (wamid) {
+        syncStatusesFromDisk();
+        upsertStatusEvent({
+          wamid,
+          recipientDigits: waId,
+          status:
+            messageStatus === "sent" ||
+            messageStatus === "delivered" ||
+            messageStatus === "read" ||
+            messageStatus === "failed"
+              ? messageStatus
+              : "accepted",
+          timestamp: new Date().toISOString(),
+          receivedAt: new Date().toISOString(),
+        });
+        saveWhatsAppStatuses(statusEvents);
+      }
+
       res.json({
         ok: true,
-        messageId: graphJson.messages?.[0]?.id ?? "",
+        messageId: wamid,
+        waId,
+        sentTo: digits,
+        messageStatus,
         timestamp: new Date().toISOString(),
       });
     } catch (err) {

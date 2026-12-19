@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -59,6 +60,7 @@ import {
   buildWhatsAppLink,
   buildWhatsAppShareLink,
   extractPastorReferralTemplate,
+  extractPastorReportFromThread,
   extractPersonChurchAddressTemplate,
   extractPersonWelcomeTemplate,
   formatPhoneDisplay,
@@ -66,6 +68,8 @@ import {
   formatPhoneWithCountryCode,
   formatThreadTranscript,
   getLatestConversationMessage,
+  getLatestPastorPhoto,
+  mergeConversationThreads,
   resolveEffectiveTemplates,
 } from "../utils/whatsapp";
 import { ConversationThreadPanel } from "./ConversationThreadPanel";
@@ -83,6 +87,7 @@ interface AtendimentoWorkspaceProps {
   onCreateFresh: () => void;
   onOpenPrintModalForCurrent: () => void;
   onOpenSettings: (tab?: SettingsModalTab) => void;
+  onRefreshInbox?: () => Promise<void>;
   onBackMobile: () => void;
 }
 
@@ -92,10 +97,10 @@ const STEPS: Array<{
   shortTitle: string;
   title: string;
 }> = [
-  { step: 1, mobileTitle: "Dados", shortTitle: "1. Dados", title: "Dados & Localização" },
-  { step: 2, mobileTitle: "Igreja", shortTitle: "2. Igreja", title: "Igreja Mais Próxima" },
-  { step: 3, mobileTitle: "Msg", shortTitle: "3. Mensagens", title: "Mensagens WhatsApp" },
-  { step: 4, mobileTitle: "Relato", shortTitle: "4. Relato", title: "Relato Oficial" },
+  { step: 1, mobileTitle: "Dados", shortTitle: "1. Dados", title: "Dados" },
+  { step: 2, mobileTitle: "Igreja", shortTitle: "2. Igreja", title: "Igreja" },
+  { step: 3, mobileTitle: "Conversas", shortTitle: "3. Conversas", title: "Conversas" },
+  { step: 4, mobileTitle: "Relato", shortTitle: "4. Relato", title: "Relato" },
 ];
 
 function renderWhatsAppFormattedPreview(text: string): React.ReactNode {
@@ -129,6 +134,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   onCreateFresh,
   onOpenPrintModalForCurrent,
   onOpenSettings,
+  onRefreshInbox,
   onBackMobile,
 }) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -142,17 +148,19 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     "person" | "pastor" | null
   >(null);
 
-  // Etapa 2 local search UI
+  // Etapa 2 local search & progressive disclosure UI
   const [manualSearchText, setManualSearchText] = useState(
     atendimento.searchQueryUsed ?? ""
   );
+  const [expandedChurchId, setExpandedChurchId] = useState<string | null>(null);
   const [showFullDirectory, setShowFullDirectory] = useState(false);
   const [fullDirFilter, setFullDirFilter] = useState("");
   const [customHoursDraft, setCustomHoursDraft] = useState(
     atendimento.selectedChurch?.serviceHours ?? ""
   );
 
-  // Etapa 4 report AI organizing state
+  // Etapa 4 report AI organizing state (tucked inside collapsible toggle)
+  const [showAiReportPanel, setShowAiReportPanel] = useState(false);
   const [isOrganizingReport, setIsOrganizingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [isDraggingReport, setIsDraggingReport] = useState(false);
@@ -172,9 +180,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     );
     setSavedTemplateKey(null);
     setManualSearchText(atendimento.searchQueryUsed ?? "");
+    setExpandedChurchId(null);
     setShowFullDirectory(false);
     setFullDirFilter("");
     setCustomHoursDraft(atendimento.selectedChurch?.serviceHours ?? "");
+    setShowAiReportPanel(false);
     setReportError(null);
     setIsOrganizingReport(false);
   }, [atendimento.id]);
@@ -303,6 +313,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     }
 
     if (!next.reportCustom) {
+      const pastorReport = extractPastorReportFromThread(next.pastorThread);
+      const hasPastorPhoto = Boolean(
+        getLatestPastorPhoto(next.pastorThread) || next.reportScreenshotDataUrl
+      );
       next.formattedWhatsappReport = buildOfficialWhatsappReport({
         createdAt: next.createdAt,
         personName: next.personName,
@@ -311,6 +325,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         church: next.selectedChurch,
         selectedPastor: next.selectedPastorOverride,
         summary: next.organizedSummary.trim() || next.initialSummary,
+        pastorReport,
+        hasPastorPhoto,
         status: next.status,
         senderConfig: activeSender,
         directory,
@@ -338,14 +354,22 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         ? options[0]
         : undefined;
 
+    const hasConversation =
+      (atendimento.personThread?.length ?? 0) > 0 ||
+      (atendimento.pastorThread?.length ?? 0) > 0;
+
     applySyncedUpdates({
       selectedChurch: entry,
       selectedChurchDistanceKm: distanceKm,
       selectedChurchMatchReason: matchReason,
       selectedPastorOverride: nextPastorOverride,
       status: nextStatus,
-      personMessageCustom: false,
-      pastorMessageCustom: false,
+      ...(hasConversation
+        ? {}
+        : {
+            personMessageCustom: false,
+            pastorMessageCustom: false,
+          }),
       reportCustom: false,
     });
   };
@@ -547,7 +571,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     clearDraftAfterSend?: boolean
   ) => {
     if (channel === "person") {
-      const nextThread = [...(atendimento.personThread ?? []), msg];
+      const nextThread = mergeConversationThreads(
+        atendimento.personThread ?? [],
+        [msg]
+      );
       const nextStatus: AtendimentoStatus =
         msg.direction === "outbound" && atendimento.status === "Novo"
           ? "Em Acolhimento"
@@ -571,7 +598,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         status: nextStatus,
       });
     } else {
-      const nextThread = [...(atendimento.pastorThread ?? []), msg];
+      const nextThread = mergeConversationThreads(
+        atendimento.pastorThread ?? [],
+        [msg]
+      );
       const nextStatus: AtendimentoStatus =
         msg.direction === "outbound" && atendimento.status !== "Concluído"
           ? "Pastor Acionado"
@@ -618,62 +648,49 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     ),
   };
 
+  const pastorThreadPhoto = getLatestPastorPhoto(atendimento.pastorThread);
+  const pastorExtractedReport = extractPastorReportFromThread(
+    atendimento.pastorThread
+  );
+  const finalAttendancePhoto =
+    pastorThreadPhoto || atendimento.reportScreenshotDataUrl || null;
+
   return (
-    <div className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50">
-      {/* Compact Workspace Top Sub-Header */}
-      <div className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 sm:px-6 sm:py-3 pt-safe">
+    <div className="flex h-full flex-1 flex-col overflow-hidden bg-[#f0f2f5]">
+      {/* Slim WhatsApp-style Workspace Header */}
+      <div className="shrink-0 border-b border-[#e9edef] bg-white px-3 py-2 sm:px-5 sm:py-2.5 pt-safe">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onBackMobile}
               aria-label="Voltar para lista"
-              className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 lg:hidden whitespace-nowrap"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#54656f] hover:bg-[#f0f2f5] lg:hidden"
             >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">Lista</span>
+              <ArrowLeft className="h-5 w-5" />
             </button>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <h1 className="truncate text-sm font-bold text-slate-900 sm:text-lg">
-                  {atendimento.personName.trim() || "Atendimento em Andamento"}
+                <h1 className="truncate text-[15px] font-semibold text-[#111b21] sm:text-base">
+                  {atendimento.personName.trim() || "Novo Atendimento"}
                 </h1>
                 {atendimento.personPhone.trim() && (
-                  <span className="hidden font-mono text-xs text-slate-500 tabular-nums sm:inline">
-                    · {formatPhoneDisplay(atendimento.personPhone)}
+                  <span className="hidden font-mono text-xs text-[#667781] tabular-nums sm:inline">
+                    {formatPhoneDisplay(atendimento.personPhone)}
                   </span>
                 )}
               </div>
-              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
-                {cityNeighborhoodDisplay || "Preencha os dados na Etapa 1"}
+              <p className="truncate text-[11px] text-[#667781]">
+                {cityNeighborhoodDisplay || "Preencha os dados"}
                 {atendimento.selectedChurch
                   ? ` · ${atendimento.selectedChurch.church}`
                   : ""}
-                {latestMessage && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileChannel(latestMessage.channel);
-                      applySyncedUpdates({ activeStep: 3 });
-                    }}
-                    className="ml-1.5 hidden text-blue-700 hover:underline sm:inline"
-                  >
-                    · Última msg:{" "}
-                    {latestMessage.direction === "inbound"
-                      ? latestMessage.channel === "person"
-                        ? "Pessoa"
-                        : "Pastor"
-                      : "Você"}{" "}
-                    "{latestMessage.text.slice(0, 42)}
-                    {latestMessage.text.length > 42 ? "..." : ""}"
-                  </button>
-                )}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <select
               aria-label="Status do atendimento"
               value={atendimento.status}
@@ -682,7 +699,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   status: e.target.value as AtendimentoStatus,
                 })
               }
-              className="min-h-[38px] max-w-[116px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:max-w-none sm:px-2.5 sm:py-1.5 sm:text-xs"
+              className="min-h-[34px] max-w-[116px] rounded-lg border border-[#d1d7db] bg-white px-2 py-1 text-[11px] font-medium text-[#111b21] focus:border-[#008069] focus:outline-none sm:max-w-none sm:text-xs"
             >
               {ATENDIMENTO_STATUSES.map((st) => (
                 <option key={st} value={st}>
@@ -694,30 +711,27 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             <button
               type="button"
               onClick={onCreateFresh}
-              title="Limpar para Novo Atendimento"
-              aria-label="Limpar para Novo Atendimento"
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 active:bg-blue-200 sm:min-h-0 sm:min-w-0 sm:px-3 sm:py-1.5 whitespace-nowrap"
+              title="Novo atendimento"
+              aria-label="Novo atendimento"
+              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#e7fce3] px-2.5 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
             >
-              <Eraser className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span className="hidden md:inline">Limpar para Novo Atendimento</span>
+              <Eraser className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Novo</span>
             </button>
 
             {confirmDelete ? (
-              <div className="flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1">
-                <span className="hidden text-xs font-medium text-red-800 sm:inline">
-                  Excluir?
-                </span>
+              <div className="flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1">
                 <button
                   type="button"
                   onClick={() => onDelete(atendimento.id)}
-                  className="min-h-[30px] rounded bg-red-600 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-red-700 sm:min-h-0"
+                  className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
                 >
-                  Sim
+                  Excluir
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="min-h-[30px] rounded px-2 py-0.5 text-xs text-slate-600 hover:bg-white sm:min-h-0"
+                  className="rounded px-1.5 py-0.5 text-[11px] text-[#54656f] hover:bg-white"
                 >
                   Não
                 </button>
@@ -726,7 +740,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:min-h-0 sm:min-w-0"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#8696a0] hover:bg-red-50 hover:text-red-600"
                 title="Excluir atendimento"
                 aria-label="Excluir atendimento"
               >
@@ -736,10 +750,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Single-Row 4-Step Segmented Progress Bar */}
+        {/* Clean 4-step segmented tabs */}
         <nav
           aria-label="Etapas do atendimento"
-          className="mt-2 grid grid-cols-4 gap-1 sm:mt-3 sm:gap-2"
+          className="mt-2 grid grid-cols-4 gap-1 sm:gap-1.5"
         >
           {STEPS.map((item) => {
             const isActive = atendimento.activeStep === item.step;
@@ -749,38 +763,27 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 key={item.step}
                 type="button"
                 onClick={() => applySyncedUpdates({ activeStep: item.step })}
-                className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-center transition-colors active:scale-[0.98] sm:min-h-0 sm:justify-between sm:gap-2 sm:px-3 sm:py-2 sm:text-left ${
+                className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   isActive
-                    ? "border-blue-700 bg-blue-700 text-white"
+                    ? "bg-[#008069] text-white"
                     : isDone
-                      ? "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-50"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      ? "bg-[#e7fce3] text-[#008069] hover:bg-[#d1f7c8]"
+                      : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e9edef]"
                 }`}
               >
-                <span className="truncate text-[11px] font-semibold sm:text-xs">
-                  <span className="sm:hidden">
-                    {item.step}. {item.mobileTitle}
-                  </span>
-                  <span className="hidden sm:inline">
-                    Etapa {item.step} · {item.title}
-                  </span>
+                <span className="truncate">
+                  {item.step}. {item.mobileTitle}
                 </span>
-                {item.step === 3 && totalUnreadReplies > 0 ? (
+                {item.step === 3 && totalUnreadReplies > 0 && (
                   <span
-                    className={`shrink-0 text-[10px] font-bold tabular-nums whitespace-nowrap sm:text-[11px] ${
-                      isActive ? "text-emerald-200" : "text-emerald-700"
+                    className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                      isActive
+                        ? "bg-white text-[#008069]"
+                        : "bg-[#25d366] text-white"
                     }`}
                   >
-                    <span className="sm:hidden">({totalUnreadReplies})</span>
-                    <span className="hidden sm:inline">
-                      {totalUnreadReplies} nova{totalUnreadReplies > 1 ? "s" : ""}
-                    </span>
+                    {totalUnreadReplies}
                   </span>
-                ) : (
-                  isDone &&
-                  !isActive && (
-                    <CheckCircle2 className="hidden h-3.5 w-3.5 shrink-0 text-emerald-600 sm:block" />
-                  )
                 )}
               </button>
             );
@@ -789,29 +792,28 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
       </div>
 
       {/* Main Step Content */}
-      <div className="custom-scrollbar flex-1 overflow-y-auto overscroll-contain p-3 sm:p-6 pb-safe">
-        <div className="mx-auto max-w-4xl space-y-4 sm:space-y-5 pb-6">
+      <div className="custom-scrollbar flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 pb-safe">
+        <div className="mx-auto max-w-4xl space-y-4 pb-6">
           {/* ================= ETAPA 1 ================= */}
           {atendimento.activeStep === 1 && (
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:space-y-5 sm:rounded-xl sm:p-6">
-              <div className="flex flex-col gap-3 border-b border-slate-100 pb-3.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:pb-4">
+            <section className="space-y-4 rounded-2xl border border-[#e9edef] bg-white p-4 sm:p-5">
+              <div className="flex flex-col gap-2.5 border-b border-[#f0f2f5] pb-3.5 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Etapa 1 — Dados & Localização
+                  <h2 className="text-base font-semibold text-[#111b21]">
+                    Dados da Pessoa
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    Preencha manualmente ou leia um print da galeria.
+                  <p className="text-xs text-[#667781]">
+                    Envie o print para preencher automaticamente ou digite abaixo.
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={onOpenPrintModalForCurrent}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 active:bg-blue-200 sm:min-h-0 sm:w-auto sm:rounded-lg sm:border-slate-200 sm:bg-slate-50 sm:text-slate-800 sm:hover:bg-slate-100 whitespace-nowrap"
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-[#d1d7db] bg-white px-3 py-1.5 text-xs font-medium text-[#008069] hover:bg-[#e7fce3]/50 sm:w-auto whitespace-nowrap"
                 >
-                  <ImageIcon className="h-4 w-4 text-blue-700" />
-                  <span className="sm:hidden">Ler Print da Galeria</span>
-                  <span className="hidden sm:inline">Ler Print / Colar Ctrl+V</span>
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  {atendimento.screenshotDataUrl ? "Trocar print" : "Ler print"}
                 </button>
               </div>
 
@@ -1018,9 +1020,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       searchQueryUsed: "",
                     });
                   }}
-                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:w-auto sm:rounded-lg whitespace-nowrap"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#008069] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#016a57] sm:w-auto whitespace-nowrap"
                 >
-                  Buscar Igreja Mais Próxima
+                  Próximo: Igreja
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1105,146 +1107,151 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </p>
                 )}
 
-                {/* Top 3 Ranked Results */}
-                <div className="space-y-3">
+                {/* Top 3 Ranked Results (compact collapsible cards) */}
+                <div className="space-y-2.5">
                   {top3Churches.map((item, idx) => {
                     const { entry, distanceKm, matchReason, mapsUrl } = item;
                     const isSelected =
                       atendimento.selectedChurch?.id === entry.id;
+                    const isExpanded = expandedChurchId === entry.id;
                     const pastorContact = resolvePastorContact(entry, directory);
-                    const isEditingHours = isSelected;
+                    const pastorOpts = getChurchPastorsOptions(entry, directory);
 
                     return (
                       <div
                         key={entry.id}
-                        className={`rounded-xl border p-4 transition-colors ${
+                        className={`overflow-hidden rounded-xl border transition-colors ${
                           isSelected
-                            ? "border-blue-700 bg-blue-50/40"
-                            : "border-slate-200 bg-white hover:border-slate-300"
+                            ? "border-[#008069] bg-[#e7fce3]/35"
+                            : "border-[#e9edef] bg-white hover:border-[#d1d7db]"
                         }`}
                       >
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                          <div className="space-y-1.5 min-w-0 flex-1">
-                            <div className="flex flex-wrap items-baseline gap-2 text-xs">
-                              <span className="font-mono font-bold text-blue-700">
-                                #{idx + 1}
-                              </span>
-                              <span className="font-semibold text-slate-900 text-base">
-                                {entry.church}
-                              </span>
-                              <span className="text-slate-400">·</span>
-                              <span className="font-medium text-slate-700">
-                                {entry.type}
-                              </span>
-                              <span className="text-slate-400">·</span>
-                              <span className="text-slate-600">
-                                Região {entry.region}
-                              </span>
-                              {distanceKm !== undefined && (
-                                <>
-                                  <span className="text-slate-400">·</span>
-                                  <span className="font-mono text-slate-700 tabular-nums">
-                                    ~{distanceKm.toFixed(1)} km
-                                  </span>
-                                </>
-                              )}
+                        {/* Compact header row: click to reveal address, pastor & actions */}
+                        <div className="flex items-center justify-between gap-2 p-3.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedChurchId((prev) =>
+                                prev === entry.id ? null : entry.id
+                              )
+                            }
+                            aria-expanded={isExpanded}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-xs font-bold text-[#008069] tabular-nums">
+                                  #{idx + 1}
+                                </span>
+                                <span className="truncate text-sm font-semibold text-[#111b21]">
+                                  {entry.church}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-xs text-[#667781]">
+                                {entry.city}
+                                {distanceKm !== undefined
+                                  ? ` · ~${distanceKm.toFixed(1)} km`
+                                  : ""}
+                                {" · "}
+                                <span className="text-[#008069]">
+                                  {isExpanded ? "Ocultar detalhes" : "Ver endereço"}
+                                </span>
+                              </p>
                             </div>
+                            {isExpanded ? (
+                              <ChevronUp className="h-4 w-4 shrink-0 text-[#54656f]" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-[#54656f]" />
+                            )}
+                          </button>
 
-                            <p className="text-xs font-medium text-emerald-700">
-                              {matchReason}
-                            </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectChurch(entry, distanceKm, matchReason)
+                            }
+                            className={`inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                              isSelected
+                                ? "bg-[#008069] text-white"
+                                : "bg-[#f0f2f5] text-[#111b21] hover:bg-[#e7fce3] hover:text-[#008069]"
+                            }`}
+                          >
+                            {isSelected ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                Selecionada
+                              </>
+                            ) : (
+                              "Selecionar"
+                            )}
+                          </button>
+                        </div>
 
-                            <div className="space-y-1 pt-1 text-xs text-slate-700">
-                              <p className="flex items-start gap-1.5">
-                                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        {/* Progressive Disclosure Details */}
+                        {isExpanded && (
+                          <div className="space-y-3 border-t border-[#e9edef] bg-white px-3.5 py-3 text-xs text-[#111b21]">
+                            <div className="space-y-1.5">
+                              <p className="flex items-start gap-2">
+                                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#008069]" />
                                 <span>
-                                  <strong className="font-medium text-slate-900">
-                                    {entry.city}
-                                  </strong>
+                                  <strong>{entry.city}</strong>
                                   {entry.neighborhood
-                                    ? ` — Bairro: ${entry.neighborhood}`
+                                    ? ` · ${entry.neighborhood}`
                                     : ""}
                                   {entry.fullAddress
-                                    ? ` · ${entry.fullAddress}`
+                                    ? ` — ${entry.fullAddress}`
                                     : ""}
                                 </span>
                               </p>
 
-                              <p className="flex items-start gap-1.5">
-                                <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              <p className="flex items-start gap-2">
+                                <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#008069]" />
                                 <span>
-                                  <strong className="font-medium text-slate-900">
-                                    Pastor:
-                                  </strong>{" "}
+                                  <strong>Pastor:</strong>{" "}
                                   {pastorContact.pastorName}
                                   {pastorContact.phone && (
-                                    <span className="ml-2 font-mono text-slate-800 tabular-nums">
-                                      · {formatPhoneDisplay(pastorContact.phone)}
+                                    <span className="ml-1.5 font-mono text-[#54656f] tabular-nums">
+                                      {formatPhoneDisplay(pastorContact.phone)}
                                     </span>
                                   )}
                                   {pastorContact.isFallbackRegional && (
-                                    <span className="ml-1.5 text-amber-700">
-                                      (Contato Regional)
+                                    <span className="ml-1 text-amber-700">
+                                      (Regional)
                                     </span>
                                   )}
                                 </span>
                               </p>
 
-                              <p className="flex items-start gap-1.5">
-                                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              <p className="flex items-start gap-2">
+                                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#008069]" />
                                 <span>
-                                  <strong className="font-medium text-slate-900">
-                                    Horários de Cultos:
-                                  </strong>{" "}
-                                  {entry.serviceHours.trim() ? (
-                                    entry.serviceHours
-                                  ) : (
-                                    <span className="text-slate-500">
-                                      Não preenchido na planilha (atendimento nos intervalos entre reuniões)
-                                    </span>
-                                  )}
+                                  {entry.serviceHours.trim() ||
+                                    "Horários nos intervalos entre reuniões"}
                                 </span>
                               </p>
 
                               {entry.notes && (
-                                <p className="text-[11px] text-slate-500 pl-5">
+                                <p className="pl-5 text-[11px] text-[#667781]">
                                   Obs.: {entry.notes}
                                 </p>
                               )}
                             </div>
 
-                            {/* Catedral de Bauru (21 pastores) ou Sede com múltiplos pastores */}
-                            {(isCatedralBauru(entry) ||
-                              (isSelected &&
-                                selectedChurchPastorOptions.length > 1)) && (
-                              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <label className="text-xs font-semibold text-blue-950">
-                                    {isCatedralBauru(entry)
-                                      ? `Catedral de Bauru · Escolha o Pastor para encaminhar (${
-                                          getChurchPastorsOptions(entry, directory).length
-                                        } pastores):`
-                                      : `Escolha o Pastor desta unidade (${
-                                          getChurchPastorsOptions(entry, directory).length
-                                        } disponíveis):`}
-                                  </label>
-                                </div>
+                            {/* Multi-pastor selector */}
+                            {(isCatedralBauru(entry) || pastorOpts.length > 1) && (
+                              <div className="space-y-1 rounded-lg bg-[#f0f2f5] p-2.5">
+                                <label className="block text-[11px] font-semibold text-[#111b21]">
+                                  Escolher pastor ({pastorOpts.length}):
+                                </label>
                                 <select
                                   value={
                                     isSelected &&
                                     atendimento.selectedPastorOverride
                                       ? atendimento.selectedPastorOverride.id
-                                      : getChurchPastorsOptions(
-                                          entry,
-                                          directory
-                                        )[0]?.id ?? ""
+                                      : pastorOpts[0]?.id ?? ""
                                   }
                                   onChange={(e) => {
-                                    const opts = getChurchPastorsOptions(
-                                      entry,
-                                      directory
-                                    );
-                                    const picked = opts.find(
+                                    const picked = pastorOpts.find(
                                       (o) => o.id === e.target.value
                                     );
                                     if (!picked) return;
@@ -1259,17 +1266,12 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                                       selectedChurchMatchReason: matchReason,
                                       selectedPastorOverride: picked,
                                       status: nextStatus,
-                                      personMessageCustom: false,
-                                      pastorMessageCustom: false,
                                       reportCustom: false,
                                     });
                                   }}
-                                  className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+                                  className="w-full rounded-lg border border-[#d1d7db] bg-white px-2.5 py-1.5 text-xs text-[#111b21] focus:border-[#008069] focus:outline-none"
                                 >
-                                  {getChurchPastorsOptions(
-                                    entry,
-                                    directory
-                                  ).map((opt) => (
+                                  {pastorOpts.map((opt) => (
                                     <option key={opt.id} value={opt.id}>
                                       {opt.name} — {opt.role} (
                                       {formatPhoneDisplay(opt.phone)})
@@ -1279,20 +1281,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                               </div>
                             )}
 
-                            {/* Optional quick worship schedule editor on selected church */}
-                            {isEditingHours && (
-                              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:flex-row sm:items-center">
-                                <label className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                                  Ajustar horários p/ mensagem:
-                                </label>
+                            {isSelected && (
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                                 <input
                                   type="text"
                                   value={customHoursDraft}
                                   onChange={(e) =>
                                     setCustomHoursDraft(e.target.value)
                                   }
-                                  placeholder="Ex.: Seg a Sáb 8h, 15h e 19h30 · Dom 7h, 9h30 e 18h"
-                                  className="flex-1 rounded border border-slate-200 px-2.5 py-1 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                                  placeholder="Ajustar horários de cultos..."
+                                  className="flex-1 rounded-lg border border-[#d1d7db] px-2.5 py-1.5 text-xs text-[#111b21] focus:border-[#008069] focus:outline-none"
                                 />
                                 <button
                                   type="button"
@@ -1307,78 +1305,49 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                                       atendimento.selectedChurchMatchReason
                                     );
                                   }}
-                                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 whitespace-nowrap"
+                                  className="rounded-lg bg-[#111b21] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#2a3942] whitespace-nowrap"
                                 >
-                                  Aplicar Horários
+                                  Aplicar
                                 </button>
                               </div>
                             )}
+
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <a
+                                href={mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d1d7db] bg-white px-3 text-xs font-medium text-[#111b21] hover:bg-[#f0f2f5] whitespace-nowrap"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5 text-[#008069]" />
+                                Google Maps
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(
+                                    `addr-${entry.id}`,
+                                    entry.fullAddress ||
+                                      `${entry.church}, ${entry.city}`
+                                  )
+                                }
+                                className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d1d7db] bg-white px-3 text-xs font-medium text-[#111b21] hover:bg-[#f0f2f5] whitespace-nowrap"
+                              >
+                                {copiedKey === `addr-${entry.id}` ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-[#008069]" />
+                                    Copiado
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5" />
+                                    Copiar endereço
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
-
-                          {/* Card Quick Actions */}
-                          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-col sm:items-stretch">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleSelectChurch(
-                                  entry,
-                                  distanceKm,
-                                  matchReason
-                                )
-                              }
-                              className={`col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap ${
-                                isSelected
-                                  ? "bg-emerald-700 text-white hover:bg-emerald-800"
-                                  : "bg-blue-700 text-white hover:bg-blue-800"
-                              }`}
-                            >
-                              {isSelected ? (
-                                <>
-                                  <Check className="h-4 w-4" />
-                                  Igreja Selecionada
-                                </>
-                              ) : (
-                                "Selecionar esta Igreja"
-                              )}
-                            </button>
-
-                            <a
-                              href={mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5 text-blue-700" />
-                              <span className="sm:hidden">Google Maps</span>
-                              <span className="hidden sm:inline">Abrir Google Maps</span>
-                            </a>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopy(
-                                  `addr-${entry.id}`,
-                                  entry.fullAddress ||
-                                    `${entry.church}, ${entry.city}`
-                                )
-                              }
-                              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:rounded-lg whitespace-nowrap"
-                            >
-                              {copiedKey === `addr-${entry.id}` ? (
-                                <>
-                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                  Copiado
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3.5 w-3.5" />
-                                  <span className="sm:hidden">Copiar</span>
-                                  <span className="hidden sm:inline">Copiar Endereço</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1469,9 +1438,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 3 })}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#008069] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#016a57] sm:rounded-lg"
                 >
-                  Avançar: Mensagens (Etapa 3)
+                  Próximo: Conversas
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1481,49 +1450,27 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           {/* ================= ETAPA 3 ================= */}
           {atendimento.activeStep === 3 && (
             <section className="space-y-5">
-              {/* Active WhatsApp Sender Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
-                  <Phone className="h-4 w-4 text-emerald-700 shrink-0" />
-                  <span>
-                    <strong className="font-semibold text-slate-900">
-                      WhatsApp de Envio Ativo:
-                    </strong>{" "}
-                    {senderConfig.channelName.trim() ||
-                      "Plantão Acolhimento Bloco Bauru"}
-                    {senderConfig.senderWhatsapp.trim()
-                      ? ` · ${formatPhoneWithCountryCode(senderConfig.senderWhatsapp)}`
-                      : " · Número remetente não informado"}
-                  </span>
-                  <span className="text-slate-300" aria-hidden="true">
-                    ·
-                  </span>
-                  <span
-                    className={
-                      cloudStatus.configured
-                        ? "font-semibold text-emerald-700"
-                        : "text-slate-500"
-                    }
-                  >
-                    {cloudStatus.configured
-                      ? "API Cloud Conectada (envio e retorno ao vivo)"
-                      : "Modo WA Business + registro contínuo"}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
+              {/* Quiet 1-line toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#667781]">
+                <span className={cloudStatus.configured ? "font-medium text-[#008069]" : ""}>
+                  {cloudStatus.configured
+                    ? "WhatsApp API conectado"
+                    : "Modo WA Business + histórico salvo"}
+                </span>
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onOpenSettings("templates")}
-                    className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap"
+                    className="font-medium text-[#008069] hover:underline whitespace-nowrap"
                   >
-                    Editar Textos Padrão
+                    Textos padrão
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenSettings("whatsapp")}
-                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+                    className="font-medium text-[#54656f] hover:text-[#111b21] hover:underline whitespace-nowrap"
                   >
-                    Configurar WhatsApp de Envio
+                    Configurações
                   </button>
                 </div>
               </div>
@@ -1597,7 +1544,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <div className={mobileChannel === "person" ? "block" : "hidden lg:block"}>
                 <ConversationThreadPanel
                   channel="person"
-                  title="1. Conversa com a Pessoa Atendida"
+                  title="Pessoa"
                   recipientName={atendimento.personName.trim() || "Pessoa Atendida"}
                   recipientPhone={atendimento.personPhone}
                   missingPhoneHint="Informe o WhatsApp na Etapa 1"
@@ -1711,6 +1658,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     handleAppendThreadMessage("person", msg, clearDraft)
                   }
                   onMarkRead={() => applySyncedUpdates({ unreadPersonCount: 0 })}
+                  onRefreshInbox={onRefreshInbox}
                   onZoomImage={(url) => setZoomImageUrl(url)}
                 />
                 </div>
@@ -1719,7 +1667,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <div className={mobileChannel === "pastor" ? "block" : "hidden lg:block"}>
                 <ConversationThreadPanel
                   channel="pastor"
-                  title="2. Conversa com o Pastor Responsável"
+                  title="Pastor"
                   recipientName={
                     selectedPastorContact
                       ? selectedPastorContact.pastorName
@@ -1859,26 +1807,27 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     handleAppendThreadMessage("pastor", msg, clearDraft)
                   }
                   onMarkRead={() => applySyncedUpdates({ unreadPastorCount: 0 })}
+                  onRefreshInbox={onRefreshInbox}
                   onZoomImage={(url) => setZoomImageUrl(url)}
                 />
                 </div>
               </div>
 
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 2 })}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:rounded-lg"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#d1d7db] bg-white px-4 py-2 text-sm font-medium text-[#111b21] hover:bg-[#f0f2f5]"
                 >
                   <ArrowLeft className="h-4 w-4" />
-                  Voltar para Etapa 2
+                  Voltar
                 </button>
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 4 })}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#008069] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#016a57]"
                 >
-                  Avançar: Relato (Etapa 4)
+                  Próximo: Relato
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
@@ -1887,179 +1836,97 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
 
           {/* ================= ETAPA 4 ================= */}
           {atendimento.activeStep === 4 && (
-            <section className="space-y-5">
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                {/* Entrada: Print da Conversa e/ou Texto Bruto */}
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">
-                      Etapa 4 — Relato do Atendimento (Print + Organização)
+            <section className="space-y-4">
+              {/* Main Standard Closing Report Card */}
+              <div className="space-y-4 rounded-2xl border border-[#e9edef] bg-white p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0f2f5] pb-3">
+                  <div className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-[#008069]" />
+                    <h2 className="text-base font-semibold text-[#111b21]">
+                      Relato Final Padrão
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Envie ou cole (Ctrl+V) o print da conversa e/ou cole o texto bruto abaixo para gerar o relato padronizado.
-                    </p>
                   </div>
-
-                  {/* Upload / Ctrl+V dropzone */}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setIsDraggingReport(true);
-                    }}
-                    onDragLeave={() => setIsDraggingReport(false)}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      setIsDraggingReport(false);
-                      const file = e.dataTransfer.files?.[0];
-                      if (!file || !file.type.startsWith("image/")) return;
-                      const dataUrl = await resizeImageFileToDataUrl(file);
-                      await handleOrganizeReport({
-                        dataUrl,
-                        fileName: file.name || "conversa.png",
-                      });
-                    }}
-                    className={`rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-                      isDraggingReport
-                        ? "border-blue-600 bg-blue-50/70"
-                        : "border-slate-300 bg-slate-50/60"
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => applySyncedUpdates({ reportCustom: false })}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#f0f2f5] px-2.5 py-1.5 text-xs font-medium text-[#111b21] hover:bg-[#e7fce3] hover:text-[#008069] whitespace-nowrap"
                   >
-                    {atendimento.reportScreenshotDataUrl ? (
-                      <div className="flex items-center justify-between gap-3 text-left">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setZoomImageUrl(
-                                atendimento.reportScreenshotDataUrl ?? null
-                              )
-                            }
-                            className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white"
-                            title="Ampliar print da conversa"
-                          >
-                            <img
-                              src={atendimento.reportScreenshotDataUrl}
-                              alt="Print da conversa"
-                              className="h-full w-full object-cover"
-                            />
-                          </button>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-slate-900">
-                              {atendimento.reportScreenshotFileName ||
-                                "Print da conversa anexado"}
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              Ctrl+V substitui o print automaticamente
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => reportFileInputRef.current?.click()}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            Trocar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applySyncedUpdates({
-                                reportScreenshotDataUrl: undefined,
-                                reportScreenshotFileName: undefined,
-                              })
-                            }
-                            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-600"
-                            title="Remover print"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Atualizar modelo
+                  </button>
+                </div>
+
+                {/* Pastor photo & summary quick row */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {/* Photo from pastor */}
+                  <div className="flex items-center gap-3 rounded-xl border border-[#e9edef] bg-[#f7f8fa] p-3 sm:flex-col sm:items-start">
+                    {finalAttendancePhoto ? (
+                      <button
+                        type="button"
+                        onClick={() => setZoomImageUrl(finalAttendancePhoto)}
+                        className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-white sm:h-28 sm:w-full"
+                        title="Ampliar foto"
+                      >
+                        <img
+                          src={finalAttendancePhoto}
+                          alt="Foto do atendimento"
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                          <Maximize2 className="h-3 w-3" />
+                        </span>
+                      </button>
                     ) : (
-                      <div className="py-3 space-y-2">
-                        <p className="text-xs font-semibold text-slate-800">
-                          Cole o print da conversa com Ctrl+V aqui na Etapa 4
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Ou arraste e solte uma imagem PNG, JPG ou WebP
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => reportFileInputRef.current?.click()}
-                          className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                        >
-                          <Upload className="h-3.5 w-3.5 text-blue-700" />
-                          Selecionar Print da Conversa
-                        </button>
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-[#e9edef] text-[#667781] sm:h-24 sm:w-full">
+                        <Camera className="h-5 w-5" />
                       </div>
                     )}
-
-                    <input
-                      ref={reportFileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const dataUrl = await resizeImageFileToDataUrl(file);
-                        await handleOrganizeReport({
-                          dataUrl,
-                          fileName: file.name || "conversa.png",
-                        });
-                        e.target.value = "";
-                      }}
-                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-xs font-semibold text-[#111b21]">
+                        Foto do atendimento
+                      </p>
+                      <p className="text-[11px] text-[#667781]">
+                        {pastorThreadPhoto
+                          ? "Recebida na conversa do pastor."
+                          : atendimento.reportScreenshotDataUrl
+                            ? "Foto anexada manualmente."
+                            : "Nenhuma foto recebida ainda."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => reportFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#008069] border border-[#d1d7db] hover:bg-[#e7fce3] whitespace-nowrap"
+                      >
+                        <Upload className="h-3 w-3" />
+                        {finalAttendancePhoto ? "Trocar foto" : "Anexar foto"}
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Texto bruto da conversa */}
-                  <div>
-                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-700">
-                        Ou cole o texto bruto da conversa do WhatsApp (opcional)
+                  {/* Closing Summary + Pastor Report quick preview */}
+                  <div className="space-y-2 sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#111b21]">
+                        Resumo / Desfecho
                       </label>
-                      {totalThreadMessages > 0 && (
+                      {pastorExtractedReport && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const transcript = formatThreadTranscript({
-                              personThread: atendimento.personThread,
-                              pastorThread: atendimento.pastorThread,
-                              personName: atendimento.personName,
-                              pastorName: selectedPastorContact?.pastorName,
-                            });
-                            if (transcript) {
-                              applySyncedUpdates({
-                                rawConversationText: transcript,
-                              });
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                          onClick={() =>
+                            applySyncedUpdates({
+                              organizedSummary:
+                                atendimento.organizedSummary.trim()
+                                  ? `${atendimento.organizedSummary.trim()}\n${pastorExtractedReport}`
+                                  : pastorExtractedReport,
+                              reportCustom: false,
+                            })
+                          }
+                          className="text-[11px] font-semibold text-[#008069] hover:underline whitespace-nowrap"
                         >
-                          <MessageCircle className="h-3 w-3" />
-                          Importar Conversas da Etapa 3 ({totalThreadMessages})
+                          + Puxar fala do pastor
                         </button>
                       )}
                     </div>
-                    <textarea
-                      rows={5}
-                      value={atendimento.rawConversationText}
-                      onChange={(e) =>
-                        applySyncedUpdates({
-                          rawConversationText: e.target.value,
-                        })
-                      }
-                      placeholder="Cole aqui mensagens da conversa ou clique acima para importar as conversas da Etapa 3..."
-                      className="custom-scrollbar w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
-                    />
-                  </div>
-
-                  {/* Resumo editável */}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Resumo organizado para o relatório
-                    </label>
                     <textarea
                       rows={3}
                       value={atendimento.organizedSummary}
@@ -2069,160 +1936,247 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                           reportCustom: false,
                         })
                       }
-                      placeholder="Resumo consolidado (se vazio, usa o motivo da Etapa 1)"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none sm:rounded-lg sm:py-2 sm:text-xs"
+                      placeholder="Resuma brevemente como foi o fim do atendimento..."
+                      className="w-full rounded-xl border border-[#d1d7db] px-3 py-2 text-base leading-relaxed text-[#111b21] focus:border-[#008069] focus:outline-none sm:text-xs"
                     />
-                  </div>
-
-                  {reportError && (
-                    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                      <span>{reportError}</span>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={isOrganizingReport}
-                      onClick={() => handleOrganizeReport()}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                    >
-                      {isOrganizingReport ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Lendo e organizando relato...
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="h-4 w-4" />
-                          {atendimento.reportScreenshotDataUrl ||
-                          atendimento.rawConversationText.trim()
-                            ? "Analisar Print/Texto e Organizar Relato"
-                            : "Atualizar Relato Oficial"}
-                        </>
-                      )}
-                    </button>
+                    {pastorExtractedReport && (
+                      <p className="rounded-lg bg-[#f0f2f5] px-2.5 py-1.5 text-[11px] text-[#54656f]">
+                        <strong className="text-[#111b21]">
+                          Último relato do pastor:
+                        </strong>{" "}
+                        {pastorExtractedReport.slice(0, 140)}
+                        {pastorExtractedReport.length > 140 ? "..." : ""}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                {/* Saída: Relato Oficial Formatado para WhatsApp */}
-                <div className="flex flex-col space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2">
-                      <FileText className="h-4 w-4 text-blue-700" />
-                      <h3 className="text-sm font-bold text-slate-900">
-                        Relato Oficial Formatado (WhatsApp)
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        applySyncedUpdates({ reportCustom: false })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Regerar
-                    </button>
-                  </div>
-
-                  {/* Visual WhatsApp Preview */}
-                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs text-slate-800">
+                {/* WhatsApp Preview Bubble */}
+                <div className="wa-chat-bg rounded-xl p-3 sm:p-4">
+                  <div className="max-w-xl rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3.5 py-2.5 text-xs text-[#111b21] shadow-2xs">
                     {renderWhatsAppFormattedPreview(
                       atendimento.formattedWhatsappReport
                     )}
                   </div>
+                </div>
 
-                  {/* Editable raw text */}
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                      Editar texto do relato manualmente (se desejar):
-                    </label>
-                    <textarea
-                      rows={8}
-                      value={atendimento.formattedWhatsappReport}
-                      onChange={(e) =>
-                        applySyncedUpdates({
-                          formattedWhatsappReport: e.target.value,
-                          reportCustom: true,
-                        })
-                      }
-                      className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
+                {/* Editable text */}
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[#667781]">
+                    Editar relato antes de enviar (opcional):
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={atendimento.formattedWhatsappReport}
+                    onChange={(e) =>
+                      applySyncedUpdates({
+                        formattedWhatsappReport: e.target.value,
+                        reportCustom: true,
+                      })
+                    }
+                    className="custom-scrollbar w-full rounded-xl border border-[#d1d7db] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#111b21] focus:border-[#008069] focus:outline-none"
+                  />
+                </div>
 
-                  <div className="flex flex-col gap-2 sm:flex-row">
+                {/* Main Share Actions */}
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopy(
+                        "official-report",
+                        atendimento.formattedWhatsappReport
+                      )
+                    }
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#111b21] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#2a3942] whitespace-nowrap"
+                  >
+                    {copiedKey === "official-report" ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#25d366]" />
+                        Relato Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Copiar Relato
+                      </>
+                    )}
+                  </button>
+
+                  <a
+                    href={shareReportWhatsAppLink.url}
+                    target={
+                      shareReportWhatsAppLink.isNativeScheme
+                        ? undefined
+                        : "_blank"
+                    }
+                    rel={
+                      shareReportWhatsAppLink.isNativeScheme
+                        ? undefined
+                        : "noopener noreferrer"
+                    }
+                    onClick={() => applySyncedUpdates({ status: "Concluído" })}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#008069] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    Enviar no WhatsApp
+                  </a>
+                </div>
+
+                {/* Hidden file input for pastor photo / print */}
+                <input
+                  ref={reportFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await resizeImageFileToDataUrl(file);
+                    applySyncedUpdates({
+                      reportScreenshotDataUrl: dataUrl,
+                      reportScreenshotFileName: file.name || "foto-atendimento.jpg",
+                      reportCustom: false,
+                    });
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+
+              {/* Collapsible AI Print/Text Organizer */}
+              <div className="rounded-2xl border border-[#e9edef] bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowAiReportPanel((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-semibold text-[#54656f] hover:text-[#111b21]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[#008069]" />
+                    Analisar print ou texto de conversa automaticamente
+                  </span>
+                  {showAiReportPanel ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </button>
+
+                {showAiReportPanel && (
+                  <div className="space-y-3 border-t border-[#f0f2f5] p-4">
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingReport(true);
+                      }}
+                      onDragLeave={() => setIsDraggingReport(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setIsDraggingReport(false);
+                        const file = e.dataTransfer.files?.[0];
+                        if (!file || !file.type.startsWith("image/")) return;
+                        const dataUrl = await resizeImageFileToDataUrl(file);
+                        await handleOrganizeReport({
+                          dataUrl,
+                          fileName: file.name || "conversa.png",
+                        });
+                      }}
+                      className={`rounded-xl border-2 border-dashed p-3 text-center text-xs ${
+                        isDraggingReport
+                          ? "border-[#008069] bg-[#e7fce3]/40"
+                          : "border-[#d1d7db] bg-[#f7f8fa]"
+                      }`}
+                    >
+                      <p className="text-[#54656f]">
+                        Cole um print (Ctrl+V) ou arraste uma imagem aqui.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-[#54656f]">
+                          Texto da conversa
+                        </label>
+                        {totalThreadMessages > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const transcript = formatThreadTranscript({
+                                personThread: atendimento.personThread,
+                                pastorThread: atendimento.pastorThread,
+                                personName: atendimento.personName,
+                                pastorName: selectedPastorContact?.pastorName,
+                              });
+                              if (transcript) {
+                                applySyncedUpdates({
+                                  rawConversationText: transcript,
+                                });
+                              }
+                            }}
+                            className="text-[11px] font-semibold text-[#008069] hover:underline whitespace-nowrap"
+                          >
+                            Importar conversas ({totalThreadMessages})
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={atendimento.rawConversationText}
+                        onChange={(e) =>
+                          applySyncedUpdates({
+                            rawConversationText: e.target.value,
+                          })
+                        }
+                        placeholder="Cole aqui o texto da conversa para gerar o resumo..."
+                        className="w-full rounded-xl border border-[#d1d7db] px-3 py-2 text-xs text-[#111b21] focus:border-[#008069] focus:outline-none"
+                      />
+                    </div>
+
+                    {reportError && (
+                      <p className="text-xs text-red-700">{reportError}</p>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() =>
-                        handleCopy(
-                          "official-report",
-                          atendimento.formattedWhatsappReport
-                        )
-                      }
-                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white hover:bg-slate-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
+                      disabled={isOrganizingReport}
+                      onClick={() => handleOrganizeReport()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#008069] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-60"
                     >
-                      {copiedKey === "official-report" ? (
+                      {isOrganizingReport ? (
                         <>
-                          <Check className="h-4 w-4 text-emerald-400" />
-                          Relato Copiado!
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Organizando...
                         </>
                       ) : (
                         <>
-                          <Copy className="h-4 w-4" />
-                          Copiar Relato Formatado
+                          <Sparkles className="h-4 w-4" />
+                          Gerar resumo automático
                         </>
                       )}
                     </button>
-
-                    <a
-                      href={shareReportWhatsAppLink.url}
-                      target={
-                        shareReportWhatsAppLink.isNativeScheme
-                          ? undefined
-                          : "_blank"
-                      }
-                      rel={
-                        shareReportWhatsAppLink.isNativeScheme
-                          ? undefined
-                          : "noopener noreferrer"
-                      }
-                      onClick={() =>
-                        applySyncedUpdates({ status: "Concluído" })
-                      }
-                      className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-semibold text-white hover:bg-emerald-800 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
-                    >
-                      <MessageCircle className="h-4 w-4" />
-                      {shareReportWhatsAppLink.buttonLabel}
-                    </a>
                   </div>
-                </div>
+                )}
               </div>
 
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <button
                   type="button"
                   onClick={() => applySyncedUpdates({ activeStep: 3 })}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:rounded-lg"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#d1d7db] bg-white px-4 py-2 text-sm font-medium text-[#111b21] hover:bg-[#f0f2f5]"
                 >
                   <ArrowLeft className="h-4 w-4" />
-                  Voltar para Etapa 3
+                  Voltar
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
                     applySyncedUpdates({ status: "Concluído" });
-                    onCreateFresh();
+                    window.setTimeout(() => onCreateFresh(), 0);
                   }}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-5 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 active:scale-[0.98] sm:min-h-0 sm:rounded-lg whitespace-nowrap"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#e7fce3] px-5 py-2.5 text-sm font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  <span className="sm:hidden">Concluir e Novo Atendimento</span>
-                  <span className="hidden sm:inline">
-                    Concluir e Limpar para Novo Atendimento
-                  </span>
+                  Concluir e Novo Atendimento
                 </button>
               </div>
             </section>

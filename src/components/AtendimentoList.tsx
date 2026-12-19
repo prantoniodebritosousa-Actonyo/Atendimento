@@ -1,15 +1,5 @@
 import React from "react";
-import {
-  CheckCircle2,
-  Clock,
-  ImagePlus,
-  MapPin,
-  MessageSquare,
-  Plus,
-  Search,
-  Send,
-  User,
-} from "lucide-react";
+import { ImagePlus, Plus, Search, User } from "lucide-react";
 import {
   ATENDIMENTO_STATUSES,
   type Atendimento,
@@ -29,42 +19,44 @@ interface AtendimentoListProps {
   onOpenScreenshotModal: () => void;
 }
 
-function getStatusMeta(status: AtendimentoStatus): {
-  colorClass: string;
-  Icon: React.ComponentType<{ className?: string }>;
-} {
-  switch (status) {
-    case "Novo":
-      return { colorClass: "text-blue-700", Icon: MessageSquare };
-    case "Em Acolhimento":
-      return { colorClass: "text-amber-700", Icon: Clock };
-    case "Igreja Definida":
-      return { colorClass: "text-indigo-700", Icon: MapPin };
-    case "Pastor Acionado":
-      return { colorClass: "text-emerald-700", Icon: Send };
-    case "Concluído":
-      return { colorClass: "text-slate-600", Icon: CheckCircle2 };
-  }
-}
-
-function formatDateTimeShort(iso: string): string {
+function formatRowTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("pt-BR", {
+  const now = new Date();
+  const isToday =
+    date.getDate() === now.getDate() &&
+    date.getMonth() === now.getMonth() &&
+    date.getFullYear() === now.getFullYear();
+  if (isToday) {
+    return date.toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return date.toLocaleDateString("pt-BR", {
     day: "2-digit",
     month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
   });
 }
 
-function formatTimeOnly(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getShortStatusLabel(status: AtendimentoStatus): string {
+  switch (status) {
+    case "Em Acolhimento":
+      return "Acolhimento";
+    case "Igreja Definida":
+      return "Igreja";
+    case "Pastor Acionado":
+      return "Pastor";
+    default:
+      return status;
+  }
 }
 
 export const AtendimentoList: React.FC<AtendimentoListProps> = ({
@@ -96,112 +88,92 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   });
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-slate-200 bg-white lg:w-[340px] xl:w-[370px] lg:shrink-0">
-      {/* Header & Search */}
-      <div className="space-y-2.5 border-b border-slate-200 px-3.5 py-3 sm:space-y-3 sm:p-4">
+    <aside className="flex h-full w-full flex-col border-r border-[#e9edef] bg-white lg:w-[348px] xl:w-[376px] lg:shrink-0">
+      {/* Sidebar Header + Search */}
+      <div className="space-y-2.5 border-b border-[#e9edef] px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Atendimentos ({atendimentos.length})
-            </h2>
-            <p className="text-xs text-slate-500">
-              Casos isolados · Bloco Bauru
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenScreenshotModal}
-              title="Ler Print (Ctrl+V)"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:bg-slate-100 sm:min-h-0 sm:px-2.5 whitespace-nowrap shrink-0"
-            >
-              <ImagePlus className="h-4 w-4 text-blue-700 sm:h-3.5 sm:w-3.5" />
-              Print
-            </button>
-            <button
-              type="button"
-              onClick={onNewManual}
-              className="hidden lg:inline-flex items-center gap-1 rounded-lg bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Novo
-            </button>
-          </div>
+          <h2 className="text-sm font-semibold text-[#111b21]">
+            Conversas ({atendimentos.length})
+          </h2>
+          <button
+            type="button"
+            onClick={onNewManual}
+            title="Novo atendimento manual"
+            aria-label="Novo atendimento manual"
+            className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-2.5 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#008069]" />
+            <span>Novo</span>
+          </button>
         </div>
 
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#54656f]" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar nome, cidade, igreja ou msg..."
-            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
+            placeholder="Pesquisar conversa, cidade ou igreja"
+            className="min-h-[40px] w-full rounded-xl bg-[#f0f2f5] py-2 pl-9 pr-3 text-base text-[#111b21] placeholder:text-[#667781] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#008069] sm:text-sm"
           />
         </div>
 
-        {/* Status Filter Tabs (single-row horizontal scroll on mobile) */}
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:flex-wrap sm:rounded-lg">
+        {/* Clean single-row status filter tabs */}
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
           <button
             type="button"
             onClick={() => onStatusFilterChange("Todos")}
-            className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0 sm:rounded-md sm:px-2 sm:py-1 whitespace-nowrap shrink-0 ${
+            className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               statusFilter === "Todos"
-                ? "bg-white text-slate-900 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-[#e7fce3] text-[#008069]"
+                : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
             }`}
           >
-            Todos
+            Todos ({atendimentos.length})
           </button>
           {ATENDIMENTO_STATUSES.map((status) => (
             <button
               key={status}
               type="button"
               onClick={() => onStatusFilterChange(status)}
-              className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0 sm:rounded-md sm:px-2 sm:py-1 whitespace-nowrap shrink-0 ${
+              className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 statusFilter === status
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-[#e7fce3] text-[#008069]"
+                  : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
               }`}
             >
-              {status === "Em Acolhimento"
-                ? "Acolhimento"
-                : status === "Igreja Definida"
-                  ? "Igreja"
-                  : status === "Pastor Acionado"
-                    ? "Pastor"
-                    : status}
+              {getShortStatusLabel(status)}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Scrollable Isolated Cases */}
-      <div className="custom-scrollbar flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain pb-24 lg:pb-0">
+      {/* WhatsApp-style Conversation List */}
+      <div className="custom-scrollbar flex-1 divide-y divide-[#f0f2f5] overflow-y-auto overscroll-contain pb-24 lg:pb-0">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-slate-400">
-              <User className="h-5 w-5" />
+          <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#e7fce3] text-[#008069]">
+              <ImagePlus className="h-5 w-5" />
             </div>
-            <p className="text-sm font-medium text-slate-900">
+            <p className="text-sm font-semibold text-[#111b21]">
               {atendimentos.length === 0
-                ? "Nenhum atendimento no plantão"
-                : "Nenhum atendimento encontrado"}
+                ? "Nenhum atendimento ainda"
+                : "Nenhuma conversa encontrada"}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-[#667781]">
               {atendimentos.length === 0
-                ? "Inicie um novo atendimento ou leia um print da galeria."
-                : "Ajuste a busca ou o filtro acima."}
+                ? "Envie o print inicial para começar rapidamente."
+                : "Tente outra busca ou filtro."}
             </p>
             {atendimentos.length === 0 && (
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <div className="mt-4 flex flex-wrap justify-center gap-2 lg:hidden">
                 <button
                   type="button"
-                  onClick={onNewManual}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                  onClick={onOpenScreenshotModal}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#008069] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                 >
-                  <Plus className="h-4 w-4" />
-                  Novo Atendimento
+                  <ImagePlus className="h-4 w-4" />
+                  Enviar Print
                 </button>
               </div>
             )}
@@ -209,113 +181,96 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
         ) : (
           filtered.map((item) => {
             const isSelected = item.id === selectedId;
-            const { colorClass, Icon } = getStatusMeta(item.status);
-            const locText =
-              [item.personCity, item.personNeighborhood]
-                .filter(Boolean)
-                .join(" · ") ||
-              item.personLocationQuery.trim() ||
-              "Localidade pendente";
-
             const latestMsg = getLatestConversationMessage(item);
             const unreadTotal =
               (item.unreadPersonCount ?? 0) + (item.unreadPastorCount ?? 0);
+            const initials = getInitials(item.personName);
+            const displayTime = formatRowTime(
+              latestMsg?.timestamp || item.updatedAt || item.createdAt
+            );
 
-            const latestSenderPrefix = latestMsg
-              ? latestMsg.direction === "inbound"
-                ? latestMsg.channel === "person"
-                  ? "Pessoa"
-                  : "Pastor"
-                : latestMsg.channel === "person"
-                  ? "Você → Pessoa"
-                  : "Você → Pastor"
-              : "";
+            const previewText = latestMsg
+              ? `${
+                  latestMsg.direction === "outbound"
+                    ? "Você: "
+                    : latestMsg.channel === "pastor"
+                      ? "Pastor: "
+                      : ""
+                }${latestMsg.text.replace(/\s+/g, " ")}`
+              : [item.personCity, item.selectedChurch?.church]
+                  .filter(Boolean)
+                  .join(" · ") || "Toque para iniciar atendimento";
 
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className={`flex min-h-[72px] w-full items-start gap-3 px-3.5 py-3.5 text-left transition-colors active:bg-slate-100 sm:px-4 ${
-                  isSelected ? "bg-blue-50/70" : "bg-white hover:bg-slate-50"
+                className={`flex min-h-[70px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[#f0f2f5] ${
+                  isSelected ? "bg-[#f0f2f5]" : "bg-white hover:bg-[#f5f6f6]"
                 }`}
               >
-                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 sm:h-11 sm:w-11 sm:rounded-lg">
+                {/* Round Avatar */}
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-[#dfe5e7]">
                   {item.screenshotDataUrl || item.reportScreenshotDataUrl ? (
                     <img
                       src={
                         item.screenshotDataUrl || item.reportScreenshotDataUrl
                       }
-                      alt={`Print de ${item.personName || "atendimento"}`}
+                      alt={item.personName || "Atendimento"}
                       className="h-full w-full object-cover"
                     />
+                  ) : initials ? (
+                    <div className="flex h-full w-full items-center justify-center bg-[#d9fdd3] text-sm font-semibold text-[#008069]">
+                      {initials}
+                    </div>
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-slate-400">
+                    <div className="flex h-full w-full items-center justify-center text-[#54656f]">
                       <User className="h-5 w-5" />
                     </div>
                   )}
                 </div>
 
-                <div className="min-w-0 flex-1 space-y-1">
+                {/* Chat row body */}
+                <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span
-                      className={`truncate text-sm font-semibold ${
-                        isSelected ? "text-blue-950" : "text-slate-900"
-                      }`}
-                    >
+                    <span className="truncate text-[15px] font-medium text-[#111b21]">
                       {item.personName.trim() || "Novo Atendimento"}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
-                      {formatDateTimeShort(item.createdAt)}
+                    <span
+                      className={`shrink-0 text-[11px] tabular-nums ${
+                        unreadTotal > 0
+                          ? "font-semibold text-[#00a884]"
+                          : "text-[#667781]"
+                      }`}
+                    >
+                      {displayTime}
                     </span>
                   </div>
 
-                  <p className="truncate text-xs text-slate-600">{locText}</p>
-
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <Icon className={`h-3.5 w-3.5 shrink-0 ${colorClass}`} />
-                    <span className={`font-medium ${colorClass}`}>
-                      {item.status}
-                    </span>
-                    <span className="text-slate-300" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="truncate text-[11px] text-slate-500">
-                      {item.selectedChurch
-                        ? item.selectedChurch.church
-                        : `Etapa ${item.activeStep}/4`}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <p
+                      className={`truncate text-[13px] ${
+                        unreadTotal > 0
+                          ? "font-medium text-[#111b21]"
+                          : "text-[#667781]"
+                      }`}
+                    >
+                      {previewText}
+                    </p>
                     {unreadTotal > 0 && (
-                      <>
-                        <span className="text-slate-300" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="shrink-0 text-[11px] font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                          {unreadTotal} nova{unreadTotal > 1 ? "s" : ""}
-                        </span>
-                      </>
+                      <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#25d366] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                        {unreadTotal}
+                      </span>
                     )}
                   </div>
 
-                  {latestMsg && (
-                    <div className="flex items-baseline justify-between gap-2 pt-0.5 text-[11px]">
-                      <span
-                        className={`truncate ${
-                          latestMsg.direction === "inbound"
-                            ? "font-semibold text-slate-800"
-                            : "text-slate-500"
-                        }`}
-                      >
-                        <span className="text-slate-500 font-medium">
-                          {latestSenderPrefix}:
-                        </span>{" "}
-                        {latestMsg.text.replace(/\s+/g, " ")}
-                      </span>
-                      <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
-                        {formatTimeOnly(latestMsg.timestamp)}
-                      </span>
-                    </div>
-                  )}
+                  <p className="truncate text-[11px] text-[#8696a0]">
+                    {item.selectedChurch
+                      ? item.selectedChurch.church
+                      : item.personCity || "Localidade pendente"}{" "}
+                    · {getShortStatusLabel(item.status)}
+                  </p>
                 </div>
               </button>
             );

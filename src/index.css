@@ -14,8 +14,8 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #f0f2f5;
+    color: #111b21;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
     height: 100%;
@@ -99,4 +99,10 @@
   .animate-sheet-up {
     animation: none;
   }
+}
+
+.wa-chat-bg {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(17, 27, 33, 0.045) 1px, transparent 1px);
+  background-size: 18px 18px;
 }

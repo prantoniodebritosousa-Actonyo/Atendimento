@@ -1,16 +1,23 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Check,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   FileSpreadsheet,
   Link2,
   Loader2,
+  LogOut,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Send,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -25,6 +32,7 @@ import type {
   MessageTemplates,
   SenderConfig,
   WhatsAppCloudStatus,
+  WhatsAppDiagnostics,
 } from "../types";
 import { safeFetchJson } from "../utils/api";
 import {
@@ -58,6 +66,17 @@ interface SettingsModalProps {
   onSaveDirectory: (next: ChurchDirectoryEntry[], label: string) => void;
   onExportBackup: () => void;
   onImportBackup: (payload: BackupPayload) => Promise<void>;
+  cloudUserEmail?: string | null;
+  cloudAuthReady?: boolean;
+  isSyncingCloud?: boolean;
+  lastCloudSyncAt?: string | null;
+  cloudSyncError?: string | null;
+  totalAtendimentosCount?: number;
+  olderThan90DaysCount?: number;
+  onCloudSignIn?: () => Promise<void>;
+  onCloudSignOut?: () => Promise<void>;
+  onCloudSyncNow?: () => Promise<void>;
+  onPruneOlderThan90Days?: () => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -71,6 +90,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveDirectory,
   onExportBackup,
   onImportBackup,
+  cloudUserEmail,
+  cloudAuthReady,
+  isSyncingCloud,
+  lastCloudSyncAt,
+  cloudSyncError,
+  totalAtendimentosCount = 0,
+  olderThan90DaysCount = 0,
+  onCloudSignIn,
+  onCloudSignOut,
+  onCloudSyncNow,
+  onPruneOlderThan90Days,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
@@ -95,6 +125,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Backup feedback
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+
+  // Meta diagnostics & template test state
+  const [diagnostics, setDiagnostics] = useState<WhatsAppDiagnostics | null>(
+    null
+  );
+  const [isLoadingDiagnostics, setIsLoadingDiagnostics] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
+  const [testTemplateName, setTestTemplateName] = useState("hello_world");
+  const [testTemplateLang, setTestTemplateLang] = useState("en_US");
+  const [isSendingTest, setIsSendingTest] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
@@ -523,6 +567,300 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Atenção: este link é apenas da pré-visualização privada (ais-dev). Para a Meta conseguir validar o webhook, clique em <strong>Deploy</strong> (no topo do AI Studio) e cole na Meta a <strong>URL pública do Cloud Run</strong> publicada + <code>/api/whatsapp/webhook</code> (nunca use domínio <code>.ai.studio</code>).
                       </p>
                     )}
+                  </div>
+                )}
+
+                {/* Meta Delivery Diagnostics & Template Test */}
+                {cloudStatus.configured && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">
+                          Diagnóstico de Entrega (Meta)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Confira se o número está em modo teste (Sandbox) ou se houve falha de entrega no webhook.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isLoadingDiagnostics}
+                        onClick={async () => {
+                          setIsLoadingDiagnostics(true);
+                          try {
+                            const { ok, data } =
+                              await safeFetchJson<WhatsAppDiagnostics>(
+                                "/api/whatsapp/diagnostics"
+                              );
+                            if (ok) {
+                              setDiagnostics(data);
+                            } else {
+                              setDiagnostics({
+                                ok: false,
+                                error:
+                                  data.error ||
+                                  "Não foi possível consultar o diagnóstico.",
+                                recentStatuses: [],
+                                recentInboxCount: 0,
+                              });
+                            }
+                          } finally {
+                            setIsLoadingDiagnostics(false);
+                          }
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap sm:min-h-0"
+                      >
+                        {isLoadingDiagnostics ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Activity className="h-3.5 w-3.5 text-blue-700" />
+                        )}
+                        Verificar Número
+                      </button>
+                    </div>
+
+                    {diagnostics && (
+                      <div className="space-y-2.5 border-t border-slate-100 pt-2.5 text-[11px]">
+                        {diagnostics.ok && diagnostics.phoneNumber ? (
+                          <div className="grid grid-cols-1 gap-1.5 rounded-lg bg-slate-50 p-2.5 sm:grid-cols-2">
+                            <div>
+                              <span className="text-slate-500">Número API:</span>{" "}
+                              <strong className="font-mono text-slate-900">
+                                {diagnostics.phoneNumber.displayPhoneNumber || "—"}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Nome:</span>{" "}
+                              <strong className="text-slate-900">
+                                {diagnostics.phoneNumber.verifiedName || "—"}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Modo:</span>{" "}
+                              <strong
+                                className={
+                                  diagnostics.phoneNumber.accountMode === "SANDBOX"
+                                    ? "text-amber-700"
+                                    : "text-emerald-700"
+                                }
+                              >
+                                {diagnostics.phoneNumber.accountMode === "SANDBOX"
+                                  ? "TESTE (Sandbox — exige números liberados)"
+                                  : diagnostics.phoneNumber.accountMode || "—"}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Qualidade / Status:</span>{" "}
+                              <strong className="text-slate-900">
+                                {diagnostics.phoneNumber.qualityRating || "—"} ·{" "}
+                                {diagnostics.phoneNumber.status || "—"}
+                              </strong>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-red-800">
+                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>{diagnostics.error}</span>
+                          </div>
+                        )}
+
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <p className="font-semibold text-slate-700">
+                              Últimos retornos de entrega do webhook ({diagnostics.recentStatuses.length}):
+                            </p>
+                            {diagnostics.lastWebhookAt && (
+                              <span className="text-[10px] text-slate-500">
+                                Último evento Meta:{" "}
+                                {new Date(diagnostics.lastWebhookAt).toLocaleString("pt-BR")}
+                              </span>
+                            )}
+                          </div>
+                          {diagnostics.recentStatuses.length === 0 ? (
+                            <p className="text-slate-500">
+                              Nenhum status recebido nesta instância ainda. Envie uma mensagem ou modelo de teste abaixo e clique em "Verificar Número" após alguns segundos (confirme também se o campo <strong>messages</strong> está assinado no Webhook da Meta).
+                            </p>
+                          ) : (
+                            <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                              {diagnostics.recentStatuses.map((st) => (
+                                <div
+                                  key={`${st.wamid}-${st.status}`}
+                                  className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-slate-700 tabular-nums">
+                                      +{st.recipientDigits}
+                                    </span>
+                                    <span
+                                      className={`font-semibold uppercase ${
+                                        st.status === "failed"
+                                          ? "text-red-700"
+                                          : st.status === "delivered" ||
+                                              st.status === "read"
+                                            ? "text-emerald-700"
+                                            : "text-amber-700"
+                                      }`}
+                                    >
+                                      {st.status}
+                                      {st.errorCode ? ` (${st.errorCode})` : ""}
+                                    </span>
+                                  </div>
+                                  {st.errorMessage && (
+                                    <p className="mt-0.5 text-red-700">
+                                      {st.errorMessage}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-700">
+                            Últimas mensagens recebidas no webhook ({diagnostics.recentInbox?.length ?? diagnostics.recentInboxCount}):
+                          </p>
+                          {!diagnostics.recentInbox || diagnostics.recentInbox.length === 0 ? (
+                            <p className="text-slate-500">
+                              Nenhuma mensagem recebida nesta instância ainda. Se a pessoa já respondeu, confirme se a chave <strong>Assinar webhooks</strong> (campo <strong>messages</strong>) está ligada na Meta.
+                            </p>
+                          ) : (
+                            <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                              {diagnostics.recentInbox.map((msg) => (
+                                <div
+                                  key={msg.id}
+                                  className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold text-slate-800">
+                                      {msg.contactName || "Contato"}{" "}
+                                      <span className="font-mono font-normal text-slate-500 tabular-nums">
+                                        +{msg.fromDigits}
+                                      </span>
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {new Date(msg.timestamp || msg.receivedAt).toLocaleString("pt-BR")}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 truncate text-slate-700">
+                                    {msg.text}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Template test sender (bypasses 24h window) */}
+                    <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                      <p className="text-[11px] font-semibold text-slate-800">
+                        Testar entrega com Modelo Aprovado (funciona fora da janela de 24h)
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          value={testPhone}
+                          onChange={(e) =>
+                            setTestPhone(formatPhoneMask(e.target.value))
+                          }
+                          placeholder="(14) 99999-9999"
+                          className="min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 font-mono text-base text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={testTemplateName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTestTemplateName(val);
+                            if (val.trim() === "hello_world") {
+                              setTestTemplateLang("en_US");
+                            }
+                          }}
+                          placeholder="hello_world"
+                          className="min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 font-mono text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
+                        />
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={testTemplateLang}
+                            onChange={(e) => setTestTemplateLang(e.target.value)}
+                            placeholder="en_US"
+                            className="min-h-[42px] w-20 rounded-lg border border-slate-200 px-2 py-2 font-mono text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              isSendingTest ||
+                              !testPhone.trim() ||
+                              !testTemplateName.trim()
+                            }
+                            onClick={async () => {
+                              setIsSendingTest(true);
+                              setTestResult(null);
+                              try {
+                                const { ok, data } = await safeFetchJson<{
+                                  ok?: boolean;
+                                  waId?: string;
+                                  sentTo?: string;
+                                  messageStatus?: string;
+                                }>(
+                                  "/api/whatsapp/send",
+                                  {
+                                    method: "POST",
+                                    headers: {
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({
+                                      toPhone: testPhone,
+                                      templateName: testTemplateName.trim(),
+                                      templateLanguage:
+                                        testTemplateLang.trim() || "en_US",
+                                    }),
+                                  }
+                                );
+                                if (!ok) {
+                                  setTestResult({
+                                    ok: false,
+                                    text:
+                                      data.error ||
+                                      "Falha ao enviar modelo de teste.",
+                                  });
+                                } else {
+                                  setTestResult({
+                                    ok: true,
+                                    text: `Modelo "${testTemplateName.trim()}" aceito pela Meta para +${data.waId || data.sentTo}. Aguarde alguns segundos e clique em "Verificar Número" para confirmar se foi entregue ou recusado.`,
+                                  });
+                                }
+                              } finally {
+                                setIsSendingTest(false);
+                              }
+                            }}
+                            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-0 whitespace-nowrap"
+                          >
+                            {isSendingTest ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" />
+                            )}
+                            Enviar Teste
+                          </button>
+                        </div>
+                      </div>
+                      {testResult && (
+                        <p
+                          className={`text-[11px] leading-snug ${
+                            testResult.ok
+                              ? "text-emerald-800"
+                              : "text-red-700 font-medium"
+                          }`}
+                        >
+                          {testResult.text}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1085,8 +1423,128 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {activeTab === "backup" && (
             <div className="space-y-5">
+              {/* 90-Day Cloud History (Firebase Firestore) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        cloudUserEmail
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-slate-200 bg-white text-slate-500"
+                      }`}
+                    >
+                      {cloudUserEmail ? (
+                        <Cloud className="h-4 w-4" />
+                      ) : (
+                        <CloudOff className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Histórico na Nuvem (mínimo 90 dias / 3 meses)
+                      </h3>
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                        {cloudUserEmail
+                          ? `Sincronização ativa para ${cloudUserEmail}. Suas conversas, status de entrega e relatos ficam salvos na nuvem por pelo menos 3 meses, mesmo trocando de celular ou reiniciando o servidor.`
+                          : "Conecte sua conta Google para salvar automaticamente todas as conversas e atendimentos na nuvem por pelo menos 3 meses (90 dias), com acesso seguro em qualquer aparelho."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {cloudSyncError && (
+                  <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                    <span>{cloudSyncError}</span>
+                  </div>
+                )}
+
+                {cloudUserEmail ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
+                      <span>
+                        <strong className="text-slate-900">{totalAtendimentosCount}</strong>{" "}
+                        {totalAtendimentosCount === 1
+                          ? "atendimento salvo"
+                          : "atendimentos salvos"}{" "}
+                        ·{" "}
+                        <strong className="text-slate-900">{olderThan90DaysCount}</strong>{" "}
+                        com mais de 90 dias
+                      </span>
+                      {lastCloudSyncAt && (
+                        <span className="tabular-nums text-slate-500">
+                          Última sincronização:{" "}
+                          {new Date(lastCloudSyncAt).toLocaleString("pt-BR")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isSyncingCloud || !onCloudSyncNow}
+                        onClick={onCloudSyncNow}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 sm:min-h-0"
+                      >
+                        {isSyncingCloud ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        {isSyncingCloud ? "Sincronizando..." : "Sincronizar Agora"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          isSyncingCloud ||
+                          olderThan90DaysCount === 0 ||
+                          !onPruneOlderThan90Days
+                        }
+                        onClick={onPruneOlderThan90Days}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-slate-500" />
+                        Limpar com +90 dias ({olderThan90DaysCount})
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSyncingCloud || !onCloudSignOut}
+                        onClick={onCloudSignOut}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 sm:ml-auto sm:min-h-0"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sair
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-slate-500">
+                      Nada é apagado automaticamente antes de 90 dias. Prints e fotos anexadas permanecem salvos localmente no aparelho para manter a nuvem rápida.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={cloudAuthReady === false || isSyncingCloud || !onCloudSignIn}
+                      onClick={onCloudSignIn}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 sm:min-h-0"
+                    >
+                      {isSyncingCloud ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Cloud className="h-3.5 w-3.5" />
+                      )}
+                      Entrar com Google e Ativar Nuvem (90 dias)
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <p className="text-sm text-slate-600">
-                Todos os atendimentos, prints anexados, mensagens e configurações ficam salvos no armazenamento local do seu navegador. Exporte uma cópia de segurança sempre que precisar trocar de computador.
+                Além da nuvem, todos os atendimentos, prints anexados, mensagens e configurações continuam salvos no armazenamento local deste navegador. Exporte uma cópia de segurança (.json) sempre que desejar.
               </p>
 
               {backupMessage && (

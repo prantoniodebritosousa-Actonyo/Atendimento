@@ -68,6 +68,13 @@ export type MessageDeliveryMode =
   | "whatsapp_business"
   | "manual_log";
 
+export type MessageDeliveryStatus =
+  | "accepted"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed";
+
 export interface ConversationMessage {
   id: string;
   channel: ConversationChannel;
@@ -76,8 +83,23 @@ export interface ConversationMessage {
   timestamp: string;
   deliveryMode: MessageDeliveryMode;
   wamid?: string;
+  deliveryStatus?: MessageDeliveryStatus;
+  deliveryError?: string;
+  deliveryErrorCode?: number;
+  recipientWaId?: string;
   imageDataUrl?: string;
   senderLabel?: string;
+}
+
+export interface WhatsAppStatusEvent {
+  wamid: string;
+  recipientDigits: string;
+  status: MessageDeliveryStatus;
+  timestamp: string;
+  receivedAt: string;
+  errorCode?: number;
+  errorTitle?: string;
+  errorMessage?: string;
 }
 
 export interface WhatsAppCloudStatus {
@@ -85,6 +107,32 @@ export interface WhatsAppCloudStatus {
   webhookConfigured: boolean;
   hasAccessToken?: boolean;
   hasPhoneNumberId?: boolean;
+}
+
+export interface WhatsAppDiagnostics {
+  ok: boolean;
+  error?: string;
+  phoneNumber?: {
+    displayPhoneNumber?: string;
+    verifiedName?: string;
+    qualityRating?: string;
+    codeVerificationStatus?: string;
+    accountMode?: string;
+    platformType?: string;
+    messagingLimitTier?: string;
+    status?: string;
+  };
+  recentStatuses: WhatsAppStatusEvent[];
+  recentInboxCount: number;
+  lastWebhookAt?: string;
+  recentInbox?: Array<{
+    id: string;
+    fromDigits: string;
+    contactName?: string;
+    text: string;
+    timestamp: string;
+    receivedAt: string;
+  }>;
 }
 
 export interface Atendimento {
