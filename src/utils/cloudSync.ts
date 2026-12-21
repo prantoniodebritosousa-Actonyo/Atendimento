@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -23,7 +24,7 @@ import type {
   WorkflowStep,
 } from "../types";
 
-export const CONVERSATION_RETENTION_DAYS = 90;
+export const CONVERSATION_RETENTION_DAYS = 365;
 const RETENTION_MS = CONVERSATION_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 const DELIVERY_RANK: Record<MessageDeliveryStatus, number> = {
@@ -276,6 +277,10 @@ const syncedMessageState = new Map<string, string>();
 export function resetCloudSyncCache(): void {
   syncedAtendimentoIds.clear();
   syncedMessageState.clear();
+}
+
+export function isAtendimentoSyncedInCloud(atendimentoId: string): boolean {
+  return syncedAtendimentoIds.has(sanitizeFirestoreId(atendimentoId));
 }
 
 export async function syncAtendimentoToCloud(
@@ -612,4 +617,198 @@ export async function deleteCloudAtendimento(
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, atendPath);
   }
+}
+
+function mapCloudAtendimentoDoc(
+  safeAtendId: string,
+  data: CloudAtendimentoDoc,
+  directory: ChurchDirectoryEntry[]
+): Atendimento {
+  const createdAtIso = toIsoStringSafe(data.createdAt, new Date().toISOString());
+  const updatedAtIso = toIsoStringSafe(data.updatedAt, createdAtIso);
+  const matchedChurch = data.churchId
+    ? directory.find((c) => c.id === data.churchId)
+    : undefined;
+
+  return {
+    id: safeAtendId,
+    createdAt: createdAtIso,
+    updatedAt: updatedAtIso,
+    status: data.status,
+    activeStep: data.activeStep,
+    personName: data.personName,
+    personPhone: data.personPhone,
+    personCity: data.personCity,
+    personNeighborhood: data.personNeighborhood,
+    personAddress: data.personAddress,
+    personCep: data.personCep,
+    personLocationQuery: data.personLocationQuery,
+    initialSummary: data.initialSummary,
+    selectedChurch: matchedChurch,
+    personMessage: data.personMessage,
+    pastorMessage: data.pastorMessage,
+    rawConversationText: data.rawConversationText,
+    organizedSummary: data.organizedSummary,
+    formattedWhatsappReport: data.formattedWhatsappReport,
+    unreadPersonCount: data.unreadPersonCount,
+    unreadPastorCount: data.unreadPastorCount,
+    personThread: [],
+    pastorThread: [],
+  };
+}
+
+function mapCloudMessageDoc(
+  safeAtendId: string,
+  msgId: string,
+  m: CloudMessageDoc
+): ConversationMessage {
+  const fallbackIso = new Date().toISOString();
+  const convMsg: ConversationMessage = {
+    id: m.wamid || msgId,
+    channel: m.channel,
+    direction: m.direction,
+    text: m.text,
+    timestamp: m.sentAtIso || toIsoStringSafe(m.createdAt, fallbackIso),
+    deliveryMode: m.deliveryMode,
+    ...(m.deliveryStatus ? { deliveryStatus: m.deliveryStatus } : {}),
+    ...(m.deliveryError ? { deliveryError: m.deliveryError } : {}),
+    ...(typeof m.deliveryErrorCode === "number"
+      ? { deliveryErrorCode: m.deliveryErrorCode }
+      : {}),
+    ...(m.wamid ? { wamid: m.wamid } : {}),
+    ...(m.recipientWaId ? { recipientWaId: m.recipientWaId } : {}),
+    ...(m.senderLabel ? { senderLabel: m.senderLabel } : {}),
+  };
+  const cacheKey = `${safeAtendId}/${msgId}`;
+  const fp = `${m.deliveryStatus ?? ""}|${m.deliveryError ?? ""}|${m.deliveryErrorCode ?? ""}|${m.recipientWaId ?? ""}`;
+  syncedMessageState.set(cacheKey, fp);
+  return convMsg;
+}
+
+/**
+ * Listener em tempo real para a lista de atendimentos do usuário.
+ * Sincroniza criação, edição, troca de etapa/igreja/status, rascunhos,
+ * relato final e exclusões entre múltiplos celulares sem polling.
+ */
+export function subscribeCloudAtendimentos(
+  userId: string,
+  getDirectory: () => ChurchDirectoryEntry[],
+  callbacks: {
+    onChanges: (payload: {
+      upserts: Atendimento[];
+      removedIds: string[];
+    }) => void;
+    onError: (err: unknown) => void;
+  }
+): () => void {
+  const atendColPath = `users/${userId}/atendimentos`;
+  const q = query(
+    collection(db, "users", userId, "atendimentos"),
+    where("ownerId", "==", userId),
+    limit(150)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const upserts: Atendimento[] = [];
+      const removedIds: string[] = [];
+      const dir = getDirectory();
+
+      for (const change of snapshot.docChanges()) {
+        const safeAtendId = change.doc.id;
+        if (change.type === "removed") {
+          syncedAtendimentoIds.delete(safeAtendId);
+          for (const k of Array.from(syncedMessageState.keys())) {
+            if (k.startsWith(`${safeAtendId}/`)) syncedMessageState.delete(k);
+          }
+          removedIds.push(safeAtendId);
+          continue;
+        }
+
+        // Ignore pure local echoes while write is still pending locally
+        if (change.doc.metadata.hasPendingWrites) {
+          syncedAtendimentoIds.add(safeAtendId);
+          continue;
+        }
+
+        syncedAtendimentoIds.add(safeAtendId);
+        const data = change.doc.data() as CloudAtendimentoDoc;
+        upserts.push(mapCloudAtendimentoDoc(safeAtendId, data, dir));
+      }
+
+      if (upserts.length > 0 || removedIds.length > 0) {
+        callbacks.onChanges({ upserts, removedIds });
+      }
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, atendColPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
+}
+
+/**
+ * Listener em tempo real focado apenas no atendimento aberto no momento
+ * (uso eficiente de cota: 1 subcoleção ativa por dispositivo).
+ */
+export function subscribeCloudMessages(
+  userId: string,
+  atendimentoId: string,
+  callbacks: {
+    onMessages: (payload: {
+      atendimentoId: string;
+      personMessages: ConversationMessage[];
+      pastorMessages: ConversationMessage[];
+    }) => void;
+    onError: (err: unknown) => void;
+  }
+): () => void {
+  const safeAtendId = sanitizeFirestoreId(atendimentoId);
+  const msgColPath = `users/${userId}/atendimentos/${safeAtendId}/messages`;
+  const q = query(
+    collection(db, "users", userId, "atendimentos", safeAtendId, "messages"),
+    where("ownerId", "==", userId),
+    limit(250)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const personMessages: ConversationMessage[] = [];
+      const pastorMessages: ConversationMessage[] = [];
+
+      for (const docSnap of snapshot.docs) {
+        const m = docSnap.data() as CloudMessageDoc;
+        const convMsg = mapCloudMessageDoc(safeAtendId, docSnap.id, m);
+        if (convMsg.channel === "pastor") {
+          pastorMessages.push(convMsg);
+        } else {
+          personMessages.push(convMsg);
+        }
+      }
+
+      const sortAsc = (a: ConversationMessage, b: ConversationMessage) =>
+        (new Date(a.timestamp).getTime() || 0) -
+        (new Date(b.timestamp).getTime() || 0);
+      personMessages.sort(sortAsc);
+      pastorMessages.sort(sortAsc);
+
+      callbacks.onMessages({
+        atendimentoId,
+        personMessages,
+        pastorMessages,
+      });
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, msgColPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
 }

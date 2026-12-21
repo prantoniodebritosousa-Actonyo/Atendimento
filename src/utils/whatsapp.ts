@@ -48,6 +48,129 @@ export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplates = {
   pastorReferral: DEFAULT_PASTOR_REFERRAL_TEMPLATE,
 };
 
+export const WHATSAPP_TEMPLATES = {
+  ATENDIMENTO_INICIAL: "atendimento_inicial",
+  ENCAMINHAMENTO_PASTOR: "encaminhamento_pastor",
+} as const;
+
+export interface WhatsAppTemplateComponent {
+  type: "header" | "body" | "button";
+  sub_type?: string;
+  index?: string;
+  parameters: Array<{
+    type: "text";
+    text: string;
+  }>;
+}
+
+export interface WhatsAppTemplatePayload {
+  name: string;
+  language: string;
+  components: WhatsAppTemplateComponent[];
+}
+
+/**
+ * Normaliza parâmetros para modelos aprovados pela Meta Cloud API:
+ * sem quebras de linha, tabs ou mais de 4 espaços seguidos, e nunca vazio.
+ */
+export function sanitizeTemplateParameter(
+  value: string | undefined,
+  fallback: string
+): string {
+  const cleaned = String(value ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const safe = cleaned || fallback;
+  return safe.slice(0, 1000);
+}
+
+/**
+ * Payload de template Meta para atendimento inicial: `atendimento_inicial`
+ * Variável {{1}}: nome da pessoa atendida
+ */
+export function buildAtendimentoInicialTemplate(params: {
+  personName: string;
+}): WhatsAppTemplatePayload {
+  return {
+    name: WHATSAPP_TEMPLATES.ATENDIMENTO_INICIAL,
+    language: "pt_BR",
+    components: [
+      {
+        type: "body",
+        parameters: [
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(params.personName, "amigo(a)"),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Payload de template Meta para encaminhamento ao pastor: `encaminhamento_pastor`
+ * Variáveis do corpo:
+ * {{1}} Nome do pastor
+ * {{2}} Igreja indicada
+ * {{3}} Nome da pessoa atendida
+ * {{4}} WhatsApp da pessoa
+ * {{5}} Localidade
+ * {{6}} Motivo / Relato
+ */
+export function buildEncaminhamentoPastorTemplate(params: {
+  pastorName?: string;
+  churchLabel?: string;
+  personName: string;
+  personPhone: string;
+  locationLabel: string;
+  summary: string;
+}): WhatsAppTemplatePayload {
+  const phoneDisplay = params.personPhone.trim()
+    ? formatPhoneWithCountryCode(params.personPhone)
+    : "Não informado";
+
+  return {
+    name: WHATSAPP_TEMPLATES.ENCAMINHAMENTO_PASTOR,
+    language: "pt_BR",
+    components: [
+      {
+        type: "body",
+        parameters: [
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(params.pastorName, "Pastor"),
+          },
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(params.churchLabel, "sua igreja"),
+          },
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(params.personName, "Não informado"),
+          },
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(phoneDisplay, "Não informado"),
+          },
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(
+              params.locationLabel,
+              "Não informada"
+            ),
+          },
+          {
+            type: "text",
+            text: sanitizeTemplateParameter(params.summary, "Não informado"),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 export function resolveEffectiveTemplates(
   senderConfig?: Partial<SenderConfig>
 ): MessageTemplates {

@@ -146,7 +146,7 @@ service cloud.firestore {
         && data.formattedWhatsappReport is string && data.formattedWhatsappReport.size() <= 8000
         && data.unreadPersonCount is int && data.unreadPersonCount >= 0 && data.unreadPersonCount <= 100000
         && data.unreadPastorCount is int && data.unreadPastorCount >= 0 && data.unreadPastorCount <= 100000
-        && data.retentionDays is int && data.retentionDays >= 90 && data.retentionDays <= 3650
+        && data.retentionDays is int && data.retentionDays >= 365 && data.retentionDays <= 3650
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

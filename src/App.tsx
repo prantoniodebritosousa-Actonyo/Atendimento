@@ -55,11 +55,16 @@ import {
 } from "./utils/storage";
 import { auth, signInWithGoogleCloud, signOutCloud } from "./firebase";
 import {
+  CONVERSATION_RETENTION_DAYS,
   deleteCloudAtendimento,
+  isAtendimentoSyncedInCloud,
   isOlderThanRetention,
   loadCloudAtendimentos,
   mergeLocalAndCloudAtendimentos,
   resetCloudSyncCache,
+  sanitizeFirestoreId,
+  subscribeCloudAtendimentos,
+  subscribeCloudMessages,
   syncAtendimentoToCloud,
 } from "./utils/cloudSync";
 import {
@@ -264,6 +269,7 @@ export default function App() {
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudSyncEpoch, setCloudSyncEpoch] = useState(0);
 
   const cloudUserRef = useRef<FirebaseUser | null>(null);
   cloudUserRef.current = cloudUser;
@@ -287,6 +293,7 @@ export default function App() {
         await syncAtendimentoToCloud(currentUid, record);
         setLastCloudSyncAt(new Date().toISOString());
         setCloudSyncError(null);
+        setCloudSyncEpoch((n) => n + 1);
       } catch (err) {
         console.warn("Cloud sync failed:", err);
         setCloudSyncError(
@@ -309,6 +316,7 @@ export default function App() {
         atendimentosRef.current,
         cloudList
       );
+      atendimentosRef.current = merged;
       setAtendimentos(merged);
       setSelectedId((prev) => prev ?? merged[0]?.id ?? null);
       if (merged.length > 0) {
@@ -320,6 +328,7 @@ export default function App() {
         }
       }
       setLastCloudSyncAt(new Date().toISOString());
+      setCloudSyncEpoch((n) => n + 1);
     } catch (err) {
       console.warn("Full cloud sync error:", err);
       setCloudSyncError(
@@ -337,6 +346,7 @@ export default function App() {
       if (!user) {
         initialCloudMergeDoneRef.current = null;
         resetCloudSyncCache();
+        setCloudSyncEpoch((n) => n + 1);
       }
     });
     return () => {
@@ -354,6 +364,157 @@ export default function App() {
     initialCloudMergeDoneRef.current = cloudUser.uid;
     void performFullCloudSync(cloudUser);
   }, [isLoaded, cloudAuthReady, cloudUser, performFullCloudSync]);
+
+  // Real-time multi-device listener for atendimentos collection
+  useEffect(() => {
+    if (!isLoaded || !cloudAuthReady || !cloudUser?.uid) return;
+    const uid = cloudUser.uid;
+
+    const unsubscribe = subscribeCloudAtendimentos(
+      uid,
+      () => directoryRef.current,
+      {
+        onChanges: ({ upserts, removedIds }) => {
+          const currentList = atendimentosRef.current;
+          const removedSet = new Set(removedIds);
+          let nextList = currentList.filter(
+            (item) => !removedSet.has(sanitizeFirestoreId(item.id))
+          );
+          const changedToSave: Atendimento[] = [];
+          const existingBySafeId = new Map(
+            nextList.map((item) => [sanitizeFirestoreId(item.id), item])
+          );
+
+          for (const remote of upserts) {
+            const safeId = sanitizeFirestoreId(remote.id);
+            const local = existingBySafeId.get(safeId);
+            if (!local) {
+              nextList.unshift(remote);
+              existingBySafeId.set(safeId, remote);
+              changedToSave.push(remote);
+              continue;
+            }
+
+            const localMs = new Date(local.updatedAt).getTime() || 0;
+            const remoteMs = new Date(remote.updatedAt).getTime() || 0;
+            const shouldApplyMeta = remoteMs >= localMs;
+
+            const merged: Atendimento = shouldApplyMeta
+              ? {
+                  ...local,
+                  ...remote,
+                  id: local.id,
+                  screenshotDataUrl: local.screenshotDataUrl,
+                  screenshotFileName: local.screenshotFileName,
+                  reportScreenshotDataUrl: local.reportScreenshotDataUrl,
+                  reportScreenshotFileName: local.reportScreenshotFileName,
+                  selectedChurch: remote.selectedChurch || local.selectedChurch,
+                  selectedPastorOverride: local.selectedPastorOverride,
+                  personThread: local.personThread ?? [],
+                  pastorThread: local.pastorThread ?? [],
+                }
+              : local;
+
+            if (shouldApplyMeta) {
+              nextList = nextList.map((item) =>
+                item.id === local.id ? merged : item
+              );
+              existingBySafeId.set(safeId, merged);
+              changedToSave.push(merged);
+            }
+          }
+
+          if (changedToSave.length > 0 || removedIds.length > 0) {
+            nextList.sort((a, b) => {
+              const ta = new Date(b.updatedAt || b.createdAt).getTime() || 0;
+              const tb = new Date(a.updatedAt || a.createdAt).getTime() || 0;
+              return ta - tb;
+            });
+            atendimentosRef.current = nextList;
+            setAtendimentos(nextList);
+            if (removedIds.length > 0) {
+              for (const rid of removedIds) {
+                void deleteAtendimento(rid);
+              }
+              setSelectedId((prev) =>
+                prev && removedSet.has(sanitizeFirestoreId(prev))
+                  ? (nextList[0]?.id ?? null)
+                  : prev
+              );
+            }
+            if (changedToSave.length > 0) {
+              void saveAtendimentosBatch(changedToSave);
+            }
+            setLastCloudSyncAt(new Date().toISOString());
+            setCloudSyncEpoch((n) => n + 1);
+          }
+        },
+        onError: (err) => {
+          console.warn("Realtime atendimentos sync error:", err);
+          setCloudSyncError(
+            "Conexão em tempo real com a nuvem interrompida. Os dados continuam salvos localmente."
+          );
+        },
+      }
+    );
+
+    return () => unsubscribe();
+  }, [isLoaded, cloudAuthReady, cloudUser?.uid]);
+
+  // Real-time multi-device listener ONLY for the currently open atendimento's messages
+  useEffect(() => {
+    if (!isLoaded || !cloudAuthReady || !cloudUser?.uid || !selectedId) return;
+    if (!isAtendimentoSyncedInCloud(selectedId)) return;
+
+    const uid = cloudUser.uid;
+    const targetId = selectedId;
+
+    const unsubscribe = subscribeCloudMessages(uid, targetId, {
+      onMessages: ({ personMessages, pastorMessages }) => {
+        const currentList = atendimentosRef.current;
+        const target = currentList.find((item) => item.id === targetId);
+        if (!target) return;
+
+        const mergedPerson = mergeConversationThreads(
+          target.personThread,
+          personMessages
+        );
+        const mergedPastor = mergeConversationThreads(
+          target.pastorThread,
+          pastorMessages
+        );
+
+        const threadSignature = (list?: ConversationMessage[]) =>
+          (list ?? [])
+            .map((m) => `${m.wamid || m.id}:${m.deliveryStatus ?? ""}:${m.deliveryError ?? ""}`)
+            .join("|");
+
+        const changed =
+          threadSignature(mergedPerson) !== threadSignature(target.personThread) ||
+          threadSignature(mergedPastor) !== threadSignature(target.pastorThread);
+
+        if (!changed) return;
+
+        const updated: Atendimento = {
+          ...target,
+          personThread: mergedPerson,
+          pastorThread: mergedPastor,
+        };
+        const nextList = currentList.map((item) =>
+          item.id === targetId ? updated : item
+        );
+        atendimentosRef.current = nextList;
+        setAtendimentos(nextList);
+        void saveAtendimento(updated);
+        setLastCloudSyncAt(new Date().toISOString());
+      },
+      onError: (err) => {
+        console.warn("Realtime messages sync error:", err);
+      },
+    });
+
+    return () => unsubscribe();
+  }, [isLoaded, cloudAuthReady, cloudUser?.uid, selectedId, cloudSyncEpoch]);
 
   const showIncomingBanner = useCallback((alert: IncomingAlertPayload) => {
     setIncomingBanner(alert);
@@ -1313,16 +1474,22 @@ export default function App() {
   };
 
   const olderThan90DaysCount = useMemo(
-    () => atendimentos.filter((item) => isOlderThanRetention(item, 90)).length,
+    () =>
+      atendimentos.filter((item) =>
+        isOlderThanRetention(item, CONVERSATION_RETENTION_DAYS)
+      ).length,
     [atendimentos]
   );
 
   const handlePruneOlderThan90Days = async () => {
-    const toRemove = atendimentos.filter((item) => isOlderThanRetention(item, 90));
+    const toRemove = atendimentos.filter((item) =>
+      isOlderThanRetention(item, CONVERSATION_RETENTION_DAYS)
+    );
     if (toRemove.length === 0) return;
     const removeIds = new Set(toRemove.map((r) => r.id));
     setAtendimentos((prev) => {
       const next = prev.filter((item) => !removeIds.has(item.id));
+      atendimentosRef.current = next;
       if (selectedId && removeIds.has(selectedId)) {
         setSelectedId(next[0]?.id ?? null);
       }

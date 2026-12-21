@@ -51,6 +51,8 @@ import {
   resolvePastorContact,
 } from "../utils/blocoBauruSearch";
 import {
+  buildAtendimentoInicialTemplate,
+  buildEncaminhamentoPastorTemplate,
   buildOfficialWhatsappReport,
   buildPastorFollowUpPhotoMessage,
   buildPastorReferralMessage,
@@ -151,8 +153,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [personTemplateKind, setPersonTemplateKind] = useState<
-    "welcome" | "address"
+    "welcome" | "address" | "custom"
   >("welcome");
+  const [pastorTemplateKind, setPastorTemplateKind] = useState<
+    "referral" | "followup" | "custom"
+  >("referral");
   const [mobileChannel, setMobileChannel] = useState<ConversationChannel>("person");
   const [savedTemplateKey, setSavedTemplateKey] = useState<
     "person" | "pastor" | null
@@ -182,6 +187,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     setConfirmDelete(false);
     setZoomImageUrl(null);
     setPersonTemplateKind("welcome");
+    setPastorTemplateKind("referral");
     setMobileChannel(
       (atendimento.unreadPastorCount ?? 0) > 0 &&
         (atendimento.unreadPersonCount ?? 0) === 0
@@ -1615,12 +1621,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   messages={atendimento.personThread ?? []}
                   unreadCount={atendimento.unreadPersonCount ?? 0}
                   draftMessage={atendimento.personMessage}
-                  onDraftChange={(text) =>
+                  onDraftChange={(text) => {
+                    setPersonTemplateKind("custom");
                     applySyncedUpdates({
                       personMessage: text,
                       personMessageCustom: true,
-                    })
-                  }
+                    });
+                  }}
+                  templatePayload={buildAtendimentoInicialTemplate({
+                    personName: atendimento.personName,
+                  })}
+                  preferTemplateSend={personTemplateKind === "welcome"}
                   whatsAppLink={personWhatsAppLink}
                   cloudStatus={cloudStatus}
                   quickActions={[
@@ -1666,6 +1677,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       label: "Confirmar Horário",
                       icon: "clock",
                       onClick: () => {
+                        setPersonTemplateKind("custom");
                         applySyncedUpdates({
                           personMessageCustom: true,
                           personMessage: buildPersonConfirmTimeMessage({
@@ -1750,12 +1762,29 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   messages={atendimento.pastorThread ?? []}
                   unreadCount={atendimento.unreadPastorCount ?? 0}
                   draftMessage={atendimento.pastorMessage}
-                  onDraftChange={(text) =>
+                  onDraftChange={(text) => {
+                    setPastorTemplateKind("custom");
                     applySyncedUpdates({
                       pastorMessage: text,
                       pastorMessageCustom: true,
-                    })
-                  }
+                    });
+                  }}
+                  templatePayload={buildEncaminhamentoPastorTemplate({
+                    pastorName: selectedPastorContact?.pastorName,
+                    churchLabel: atendimento.selectedChurch
+                      ? `${atendimento.selectedChurch.church} (${atendimento.selectedChurch.city})`
+                      : undefined,
+                    personName: atendimento.personName,
+                    personPhone: atendimento.personPhone,
+                    locationLabel: [
+                      atendimento.personAddress,
+                      cityNeighborhoodDisplay,
+                    ]
+                      .filter(Boolean)
+                      .join(", "),
+                    summary: atendimento.initialSummary,
+                  })}
+                  preferTemplateSend={pastorTemplateKind === "referral"}
                   whatsAppLink={pastorWhatsAppLink}
                   cloudStatus={cloudStatus}
                   headerExtra={
@@ -1795,7 +1824,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       id: "referral",
                       label: "Encaminhamento",
                       icon: "refresh",
-                      onClick: () =>
+                      onClick: () => {
+                        setPastorTemplateKind("referral");
                         applySyncedUpdates({
                           pastorMessageCustom: false,
                           pastorMessage: buildPastorReferralMessage({
@@ -1813,14 +1843,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                             senderConfig,
                             directory,
                           }),
-                        }),
+                        });
+                      },
                     },
                     {
                       id: "ask-photo",
                       label: "Pedir Foto/Relato",
                       icon: "camera",
                       variant: "blue",
-                      onClick: () =>
+                      onClick: () => {
+                        setPastorTemplateKind("followup");
                         applySyncedUpdates({
                           pastorMessageCustom: true,
                           pastorMessage: buildPastorFollowUpPhotoMessage({
@@ -1829,7 +1861,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                             church: atendimento.selectedChurch,
                             senderConfig,
                           }),
-                        }),
+                        });
+                      },
                     },
                   ]}
                   onSaveAsDefaultTemplate={() => {

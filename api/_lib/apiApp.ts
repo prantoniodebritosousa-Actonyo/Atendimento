@@ -137,7 +137,8 @@ function translateMetaWhatsAppError(
     case 132001:
       return "Modelo (template) não encontrado ou idioma diferente do aprovado na Meta.";
     case 132012:
-      return "Parâmetros do modelo (template) incorretos.";
+    case 132018:
+      return "Parâmetros do modelo (template) incorretos ou incompatíveis com o aprovado na Meta.";
     case 132015:
     case 132016:
       return "Modelo (template) pausado ou desativado pela Meta.";
@@ -1716,7 +1717,14 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
 
   app.post("/api/whatsapp/send", async (req, res) => {
     try {
-      const { toPhone, text, templateName, templateLanguage } = req.body ?? {};
+      const {
+        toPhone,
+        text,
+        templateName,
+        templateLanguage,
+        templateParameters,
+        templateComponents,
+      } = req.body ?? {};
       if (typeof toPhone !== "string") {
         res
           .status(400)
@@ -1745,6 +1753,14 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         return;
       }
 
+      const sanitizeMetaParam = (raw: unknown): string => {
+        const cleaned = String(raw ?? "")
+          .replace(/[\r\n\t]+/g, " ")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        return (cleaned || "-").slice(0, 1000);
+      };
+
       const cleanTemplateName = isTemplateSend ? templateName.trim() : "";
       const langCode =
         typeof templateLanguage === "string" && templateLanguage.trim()
@@ -1752,6 +1768,78 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
           : cleanTemplateName === "hello_world"
             ? "en_US"
             : "pt_BR";
+
+      let resolvedComponents:
+        | Array<{
+            type: string;
+            sub_type?: string;
+            index?: string;
+            parameters: Array<Record<string, unknown>>;
+          }>
+        | undefined;
+
+      if (isTemplateSend) {
+        if (
+          Array.isArray(templateComponents) &&
+          templateComponents.length > 0
+        ) {
+          resolvedComponents = templateComponents
+            .filter(
+              (comp): comp is Record<string, unknown> =>
+                Boolean(comp) &&
+                typeof comp === "object" &&
+                typeof (comp as Record<string, unknown>).type === "string" &&
+                Array.isArray((comp as Record<string, unknown>).parameters)
+            )
+            .map((comp) => {
+              const compType = String(comp.type).trim().toLowerCase();
+              const params = (comp.parameters as unknown[]).map((param) => {
+                if (
+                  param &&
+                  typeof param === "object" &&
+                  (param as Record<string, unknown>).type === "text"
+                ) {
+                  return {
+                    type: "text",
+                    text: sanitizeMetaParam(
+                      (param as Record<string, unknown>).text
+                    ),
+                  };
+                }
+                if (typeof param === "string" || typeof param === "number") {
+                  return {
+                    type: "text",
+                    text: sanitizeMetaParam(param),
+                  };
+                }
+                return param as Record<string, unknown>;
+              });
+              return {
+                type: compType,
+                ...(typeof comp.sub_type === "string"
+                  ? { sub_type: comp.sub_type }
+                  : {}),
+                ...(typeof comp.index === "string"
+                  ? { index: comp.index }
+                  : {}),
+                parameters: params,
+              };
+            });
+        } else if (
+          Array.isArray(templateParameters) &&
+          templateParameters.length > 0
+        ) {
+          resolvedComponents = [
+            {
+              type: "body",
+              parameters: templateParameters.map((val) => ({
+                type: "text",
+                text: sanitizeMetaParam(val),
+              })),
+            },
+          ];
+        }
+      }
 
       const payload = isTemplateSend
         ? {
@@ -1762,6 +1850,9 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
             template: {
               name: cleanTemplateName,
               language: { code: langCode },
+              ...(resolvedComponents && resolvedComponents.length > 0
+                ? { components: resolvedComponents }
+                : {}),
             },
           }
         : {

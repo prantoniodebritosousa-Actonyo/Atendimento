@@ -2,7 +2,7 @@
   "entities": {
     "Atendimento": {
       "title": "Atendimento",
-      "description": "Registro de atendimento de acolhimento do Bloco Bauru mantido por no mínimo 90 dias (3 meses), sem blobs de imagem base64.",
+      "description": "Registro de atendimento do Bloco Bauru mantido por no mínimo 365 dias (1 ano), sem blobs de imagem base64.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -132,7 +132,7 @@
         },
         "retentionDays": {
           "type": "integer",
-          "description": "Período mínimo de retenção em dias (padrão 90 dias)."
+          "description": "Período mínimo de retenção em dias (padrão 365 dias / 1 ano)."
         },
         "createdAt": {
           "type": "string",
@@ -171,7 +171,7 @@
     },
     "ConversationMessage": {
       "title": "ConversationMessage",
-      "description": "Mensagem individual da conversa (pessoa ou pastor) armazenada em subcoleção para retenção mínima de 90 dias.",
+      "description": "Mensagem individual da conversa (pessoa ou pastor) armazenada em subcoleção para retenção mínima de 365 dias (1 ano).",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -273,13 +273,13 @@
       "schema": {
         "$ref": "#/entities/Atendimento"
       },
-      "description": "Registros de atendimento isolados por usuário autenticado, com retenção mínima de 90 dias."
+      "description": "Registros de atendimento isolados por usuário autenticado, com retenção mínima de 365 dias (1 ano)."
     },
     "/users/{userId}/atendimentos/{atendimentoId}/messages/{messageId}": {
       "schema": {
         "$ref": "#/entities/ConversationMessage"
       },
-      "description": "Mensagens individuais de cada atendimento (subcoleção escalável para histórico de 3+ meses)."
+      "description": "Mensagens individuais de cada atendimento (subcoleção escalável para histórico de 1+ ano)."
     }
   }
 }

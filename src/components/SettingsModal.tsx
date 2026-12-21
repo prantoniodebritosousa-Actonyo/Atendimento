@@ -1561,12 +1561,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900">
-                        Histórico na Nuvem (mínimo 90 dias / 3 meses)
+                        Nuvem em Tempo Real (retenção de 1 ano / 365 dias)
                       </h3>
                       <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
                         {cloudUserEmail
-                          ? `Sincronização ativa para ${cloudUserEmail}. Suas conversas, status de entrega e relatos ficam salvos na nuvem por pelo menos 3 meses, mesmo trocando de celular ou reiniciando o servidor.`
-                          : "Conecte sua conta Google para salvar automaticamente todas as conversas e atendimentos na nuvem por pelo menos 3 meses (90 dias), com acesso seguro em qualquer aparelho."}
+                          ? `Sincronização em tempo real ativa para ${cloudUserEmail}. Continue o mesmo atendimento em outro celular de onde parou — histórico e relatos ficam salvos por pelo menos 1 ano (365 dias).`
+                          : "Conecte sua conta Google para sincronizar atendimentos em tempo real entre vários celulares e manter todo o histórico salvo na nuvem por pelo menos 1 ano (365 dias)."}
                       </p>
                     </div>
                   </div>
@@ -1589,7 +1589,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : "atendimentos salvos"}{" "}
                         ·{" "}
                         <strong className="text-slate-900">{olderThan90DaysCount}</strong>{" "}
-                        com mais de 90 dias
+                        com mais de 1 ano
                       </span>
                       {lastCloudSyncAt && (
                         <span className="tabular-nums text-slate-500">
@@ -1625,7 +1625,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-0"
                       >
                         <Trash2 className="h-3.5 w-3.5 text-slate-500" />
-                        Limpar com +90 dias ({olderThan90DaysCount})
+                        Limpar com +1 ano ({olderThan90DaysCount})
                       </button>
 
                       <button
@@ -1640,7 +1640,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
 
                     <p className="text-[11px] leading-relaxed text-slate-500">
-                      Nada é apagado automaticamente antes de 90 dias. Prints e fotos anexadas permanecem salvos localmente no aparelho para manter a nuvem rápida.
+                      Nada é apagado automaticamente antes de 1 ano (365 dias). Prints e fotos anexadas permanecem salvos localmente no aparelho para manter a nuvem rápida.
                     </p>
                   </div>
                 ) : (
@@ -1656,7 +1656,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ) : (
                         <Cloud className="h-3.5 w-3.5" />
                       )}
-                      Entrar com Google e Ativar Nuvem (90 dias)
+                      Entrar com Google e Ativar Nuvem (1 ano)
                     </button>
                   </div>
                 )}

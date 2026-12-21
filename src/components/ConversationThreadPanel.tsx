@@ -24,6 +24,7 @@ import { safeFetchJson } from "../utils/api";
 import {
   formatPhoneWithCountryCode,
   type WhatsAppLinkInfo,
+  type WhatsAppTemplatePayload,
 } from "../utils/whatsapp";
 
 interface ConversationThreadPanelProps {
@@ -55,6 +56,8 @@ interface ConversationThreadPanelProps {
   onRefreshInbox?: () => Promise<void>;
   onZoomImage: (dataUrl: string) => void;
   headerExtra?: React.ReactNode;
+  templatePayload?: WhatsAppTemplatePayload;
+  preferTemplateSend?: boolean;
 }
 
 function formatMessageTime(iso: string): string {
@@ -119,6 +122,8 @@ export const ConversationThreadPanel: React.FC<
   onRefreshInbox,
   onZoomImage,
   headerExtra,
+  templatePayload,
+  preferTemplateSend = false,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isSendingApi, setIsSendingApi] = useState(false);
@@ -176,13 +181,36 @@ export const ConversationThreadPanel: React.FC<
     senderLabel: "Você",
   });
 
+  const hasRecentInboundWithin24h = messages.some((m) => {
+    if (m.direction !== "inbound") return false;
+    const ts = new Date(m.timestamp).getTime();
+    return Number.isFinite(ts) && Date.now() - ts < 24 * 60 * 60 * 1000;
+  });
+
+  const shouldUseTemplate = Boolean(
+    templatePayload && (preferTemplateSend || !hasRecentInboundWithin24h)
+  );
+
   const handleSendViaCloudApi = async () => {
     const cleanText = draftMessage.trim();
-    if (!cleanText || !recipientPhone.trim()) return;
+    if ((!cleanText && !shouldUseTemplate) || !recipientPhone.trim()) return;
     setIsSendingApi(true);
     setSendError(null);
     setSendNotice(null);
     try {
+      const requestBody =
+        shouldUseTemplate && templatePayload
+          ? {
+              toPhone: recipientPhone,
+              templateName: templatePayload.name,
+              templateLanguage: templatePayload.language,
+              templateComponents: templatePayload.components,
+              text: cleanText,
+            }
+          : {
+              toPhone: recipientPhone,
+              text: cleanText,
+            };
       const { ok, data } = await safeFetchJson<{
         ok?: boolean;
         messageId?: string;
@@ -192,10 +220,7 @@ export const ConversationThreadPanel: React.FC<
       }>("/api/whatsapp/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          toPhone: recipientPhone,
-          text: cleanText,
-        }),
+        body: JSON.stringify(requestBody),
       });
       if (!ok) {
         throw new Error(
@@ -210,15 +235,20 @@ export const ConversationThreadPanel: React.FC<
         rawStatus === "failed"
           ? rawStatus
           : "accepted";
-      onAppendMessage(
-        makeOutboundMessage("cloud_api", {
-          wamid: data.messageId,
-          deliveryStatus: initialStatus,
-          recipientWaId: data.waId,
-        }),
-        true
+      const recordedMsg = makeOutboundMessage("cloud_api", {
+        wamid: data.messageId,
+        deliveryStatus: initialStatus,
+        recipientWaId: data.waId,
+      });
+      if (shouldUseTemplate && templatePayload && !recordedMsg.text) {
+        recordedMsg.text = `[Modelo ${templatePayload.name}]`;
+      }
+      onAppendMessage(recordedMsg, true);
+      setSendNotice(
+        shouldUseTemplate && templatePayload
+          ? `Modelo "${templatePayload.name}" enviado e registrado na conversa.`
+          : "Enviada e registrada na conversa."
       );
-      setSendNotice("Enviada e registrada na conversa.");
       window.setTimeout(() => setSendNotice(null), 3500);
     } catch (err) {
       setSendError(
@@ -259,12 +289,6 @@ export const ConversationThreadPanel: React.FC<
         return <Camera className="h-3 w-3" />;
     }
   };
-
-  const hasRecentInboundWithin24h = messages.some((m) => {
-    if (m.direction !== "inbound") return false;
-    const ts = new Date(m.timestamp).getTime();
-    return Number.isFinite(ts) && Date.now() - ts < 24 * 60 * 60 * 1000;
-  });
 
   const renderDeliveryTick = (msg: ConversationMessage) => {
     if (msg.direction !== "outbound") return null;
@@ -538,7 +562,15 @@ export const ConversationThreadPanel: React.FC<
 
         {cloudStatus.configured &&
           recipientPhone.trim() &&
-          !hasRecentInboundWithin24h && (
+          (shouldUseTemplate && templatePayload ? (
+            <div className="flex items-center gap-1.5 rounded-lg bg-[#e7fce3] px-2.5 py-1 text-[11px] leading-snug text-[#008069]">
+              <Check className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                Modelo oficial:{" "}
+                <strong className="font-mono">{templatePayload.name}</strong>
+              </span>
+            </div>
+          ) : !hasRecentInboundWithin24h ? (
             <div className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-900">
               <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
               <span>
@@ -546,7 +578,7 @@ export const ConversationThreadPanel: React.FC<
                 livre pela API. Use <strong>WA Business</strong> se precisar.
               </span>
             </div>
-          )}
+          ) : null)}
 
         {sendError && (
           <div className="flex items-start gap-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
@@ -568,7 +600,9 @@ export const ConversationThreadPanel: React.FC<
             <>
               <button
                 type="button"
-                disabled={isSendingApi || !draftMessage.trim()}
+                disabled={
+                  isSendingApi || (!draftMessage.trim() && !shouldUseTemplate)
+                }
                 onClick={handleSendViaCloudApi}
                 className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-50 whitespace-nowrap"
               >
