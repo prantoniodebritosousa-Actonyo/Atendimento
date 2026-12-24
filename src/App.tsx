@@ -285,38 +285,81 @@ export default function App() {
   const atendimentosRef = useRef<Atendimento[]>(atendimentos);
   atendimentosRef.current = atendimentos;
   const syncTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingSyncRecordsRef = useRef<Map<string, Atendimento>>(new Map());
+  const lastFullCloudSyncRef = useRef(0);
   const initialCloudMergeDoneRef = useRef<string | null>(null);
 
-  const scheduleCloudSync = useCallback((record: Atendimento, delayMs = 1500) => {
-    const uid = cloudUserRef.current?.uid;
-    if (!uid || isBlankAtendimento(record)) return;
-    const prevTimer = syncTimersRef.current.get(record.id);
-    if (prevTimer !== undefined) {
-      window.clearTimeout(prevTimer);
-    }
-    const timer = window.setTimeout(async () => {
-      syncTimersRef.current.delete(record.id);
-      const currentUid = cloudUserRef.current?.uid;
-      if (!currentUid) return;
-      try {
-        await syncAtendimentoToCloud(currentUid, record);
-        setLastCloudSyncAt(new Date().toISOString());
-        setCloudSyncError(null);
-        setCloudSyncEpoch((n) => n + 1);
-      } catch (err) {
-        console.warn("Cloud sync failed:", err);
-        setCloudSyncError(
-          "Não foi possível sincronizar na nuvem agora. Os dados seguem salvos localmente."
-        );
+  const runSingleCloudSync = useCallback(async (record: Atendimento) => {
+    const currentUid = cloudUserRef.current?.uid;
+    if (!currentUid || isBlankAtendimento(record)) return;
+    try {
+      await syncAtendimentoToCloud(currentUid, record);
+      if (pendingSyncRecordsRef.current.get(record.id) === record) {
+        pendingSyncRecordsRef.current.delete(record.id);
       }
-    }, delayMs);
-    syncTimersRef.current.set(record.id, timer);
+      setLastCloudSyncAt(new Date().toISOString());
+      setCloudSyncError(null);
+      setCloudSyncEpoch((n) => n + 1);
+    } catch (err) {
+      console.warn("Cloud sync failed:", err);
+      setCloudSyncError(
+        "Não foi possível sincronizar na nuvem agora. Os dados seguem salvos localmente."
+      );
+    }
   }, []);
 
+  const scheduleCloudSync = useCallback(
+    (record: Atendimento, delayMs = 600) => {
+      const uid = cloudUserRef.current?.uid;
+      if (!uid || isBlankAtendimento(record)) return;
+      pendingSyncRecordsRef.current.set(record.id, record);
+      const prevTimer = syncTimersRef.current.get(record.id);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+      if (delayMs <= 0) {
+        syncTimersRef.current.delete(record.id);
+        void runSingleCloudSync(record);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        syncTimersRef.current.delete(record.id);
+        const latest = pendingSyncRecordsRef.current.get(record.id) ?? record;
+        void runSingleCloudSync(latest);
+      }, delayMs);
+      syncTimersRef.current.set(record.id, timer);
+    },
+    [runSingleCloudSync]
+  );
+
+  const flushPendingCloudSyncs = useCallback(() => {
+    const uid = cloudUserRef.current?.uid;
+    if (!uid) return;
+    for (const [id, timer] of syncTimersRef.current.entries()) {
+      window.clearTimeout(timer);
+      syncTimersRef.current.delete(id);
+    }
+    const entries = Array.from(pendingSyncRecordsRef.current.values());
+    for (const rec of entries) {
+      void runSingleCloudSync(rec);
+    }
+  }, [runSingleCloudSync]);
+
   const performFullCloudSync = useCallback(async (user: FirebaseUser) => {
+    lastFullCloudSyncRef.current = Date.now();
     setIsSyncingCloud(true);
     setCloudSyncError(null);
     try {
+      // Flush any unsent local changes first
+      const pendingEntries = Array.from(pendingSyncRecordsRef.current.values());
+      for (const rec of pendingEntries) {
+        if (!isBlankAtendimento(rec)) {
+          await syncAtendimentoToCloud(user.uid, rec);
+          if (pendingSyncRecordsRef.current.get(rec.id) === rec) {
+            pendingSyncRecordsRef.current.delete(rec.id);
+          }
+        }
+      }
       const cloudList = await loadCloudAtendimentos(
         user.uid,
         directoryRef.current
@@ -388,6 +431,53 @@ export default function App() {
     void performFullCloudSync(cloudUser);
   }, [isLoaded, cloudAuthReady, cloudUser, performFullCloudSync]);
 
+  // Flush pending writes when switching/closing app on mobile & refresh when returning
+  useEffect(() => {
+    if (!isLoaded || !cloudAuthReady || !cloudUser) return;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingCloudSyncs();
+        return;
+      }
+      if (
+        cloudUserRef.current &&
+        Date.now() - lastFullCloudSyncRef.current >= 15_000
+      ) {
+        void performFullCloudSync(cloudUserRef.current);
+      }
+    };
+
+    const handleOnline = () => {
+      flushPendingCloudSyncs();
+      if (cloudUserRef.current) {
+        void performFullCloudSync(cloudUserRef.current);
+      }
+    };
+
+    const handlePageHide = () => {
+      flushPendingCloudSyncs();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("beforeunload", handlePageHide);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("beforeunload", handlePageHide);
+    };
+  }, [
+    isLoaded,
+    cloudAuthReady,
+    cloudUser,
+    flushPendingCloudSyncs,
+    performFullCloudSync,
+  ]);
+
   // Real-time multi-device listener for atendimentos collection
   useEffect(() => {
     if (!isLoaded || !cloudAuthReady || !cloudUser?.uid) return;
@@ -400,6 +490,9 @@ export default function App() {
         onChanges: ({ upserts, removedIds }) => {
           const currentList = atendimentosRef.current;
           const removedSet = new Set(removedIds);
+          const localIdsToRemove = currentList
+            .filter((item) => removedSet.has(sanitizeFirestoreId(item.id)))
+            .map((item) => item.id);
           let nextList = currentList.filter(
             (item) => !removedSet.has(sanitizeFirestoreId(item.id))
           );
@@ -418,9 +511,13 @@ export default function App() {
               continue;
             }
 
+            const isLocalDirty =
+              syncTimersRef.current.has(local.id) ||
+              pendingSyncRecordsRef.current.has(local.id);
             const localMs = new Date(local.updatedAt).getTime() || 0;
             const remoteMs = new Date(remote.updatedAt).getTime() || 0;
-            const shouldApplyMeta = remoteMs >= localMs;
+            // Trust the server snapshot unless this exact record has an unsent local edit
+            const shouldApplyMeta = !isLocalDirty || remoteMs >= localMs;
 
             const merged: Atendimento = shouldApplyMeta
               ? {
@@ -432,7 +529,8 @@ export default function App() {
                   reportScreenshotDataUrl: local.reportScreenshotDataUrl,
                   reportScreenshotFileName: local.reportScreenshotFileName,
                   selectedChurch: remote.selectedChurch || local.selectedChurch,
-                  selectedPastorOverride: local.selectedPastorOverride,
+                  selectedPastorOverride:
+                    remote.selectedPastorOverride || local.selectedPastorOverride,
                   personThread: local.personThread ?? [],
                   pastorThread: local.pastorThread ?? [],
                 }
@@ -447,7 +545,7 @@ export default function App() {
             }
           }
 
-          if (changedToSave.length > 0 || removedIds.length > 0) {
+          if (changedToSave.length > 0 || localIdsToRemove.length > 0) {
             nextList.sort((a, b) => {
               const ta = new Date(b.updatedAt || b.createdAt).getTime() || 0;
               const tb = new Date(a.updatedAt || a.createdAt).getTime() || 0;
@@ -455,8 +553,9 @@ export default function App() {
             });
             atendimentosRef.current = nextList;
             setAtendimentos(nextList);
-            if (removedIds.length > 0) {
-              for (const rid of removedIds) {
+            if (localIdsToRemove.length > 0) {
+              for (const rid of localIdsToRemove) {
+                pendingSyncRecordsRef.current.delete(rid);
                 void deleteAtendimento(rid);
               }
               setSelectedId((prev) =>
@@ -1221,7 +1320,9 @@ export default function App() {
     }
 
     const fresh = buildFreshAtendimento();
-    setAtendimentos((prev) => [fresh, ...prev]);
+    const nextList = [fresh, ...atendimentosRef.current];
+    atendimentosRef.current = nextList;
+    setAtendimentos(nextList);
     setSelectedId(fresh.id);
     setMobileShowDetail(true);
     await saveAtendimento(fresh);
@@ -1325,12 +1426,14 @@ export default function App() {
             ? currentSelected.id
             : null;
 
-        setAtendimentos((prev) => [
+        const nextList = [
           ...createdRecords,
           ...(removeBlankId
-            ? prev.filter((item) => item.id !== removeBlankId)
-            : prev),
-        ]);
+            ? atendimentosRef.current.filter((item) => item.id !== removeBlankId)
+            : atendimentosRef.current),
+        ];
+        atendimentosRef.current = nextList;
+        setAtendimentos(nextList);
         setSelectedId(createdRecords[0].id);
         setMobileShowDetail(true);
 
@@ -1338,6 +1441,9 @@ export default function App() {
           await deleteAtendimento(removeBlankId);
         }
         await saveAtendimentosBatch(createdRecords);
+        for (const rec of createdRecords) {
+          scheduleCloudSync(rec, 0);
+        }
 
         if (createdRecords.length > 1) {
           setMultiCardNotice(
@@ -1356,7 +1462,7 @@ export default function App() {
         setIsProcessingOcr(false);
       }
     },
-    [atendimentos, buildFreshAtendimento, selectedId]
+    [atendimentos, buildFreshAtendimento, scheduleCloudSync, selectedId]
   );
 
   // Global Ctrl+V listener (when modals are closed AND not on Etapa 4 which has its own paste handler)
@@ -1427,7 +1533,7 @@ export default function App() {
       atendimentosRef.current = nextList;
       setAtendimentos(nextList);
       await saveAtendimento(safeRecord);
-      scheduleCloudSync(safeRecord, 1500);
+      scheduleCloudSync(safeRecord, 600);
     },
     [scheduleCloudSync]
   );
@@ -1449,14 +1555,16 @@ export default function App() {
       window.clearTimeout(prevTimer);
       syncTimersRef.current.delete(id);
     }
-    setAtendimentos((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      if (selectedId === id) {
-        setSelectedId(next[0]?.id ?? null);
-        setMobileShowDetail(false);
-      }
-      return next;
-    });
+    pendingSyncRecordsRef.current.delete(id);
+    const nextAfterDelete = atendimentosRef.current.filter(
+      (item) => item.id !== id
+    );
+    atendimentosRef.current = nextAfterDelete;
+    setAtendimentos(nextAfterDelete);
+    if (selectedId === id) {
+      setSelectedId(nextAfterDelete[0]?.id ?? null);
+      setMobileShowDetail(false);
+    }
     await deleteAtendimento(id);
     if (cloudUserRef.current?.uid) {
       try {
@@ -2125,6 +2233,10 @@ export default function App() {
               notificationsEnabled={notificationPrefs.enabled}
               notificationPermission={notificationPermission}
               onToggleNotifications={() => void handleToggleNotificationsQuick()}
+              cloudUserEmail={cloudUser?.email ?? null}
+              isSyncingCloud={isSyncingCloud}
+              cloudSyncError={cloudSyncError}
+              onOpenCloudSettings={() => openSettings("backup")}
             />
           </div>
 
@@ -2319,10 +2431,13 @@ export default function App() {
             screenshotDataUrl: dataUrl,
             screenshotFileName: fileName,
           });
-          setAtendimentos((prev) => [rec, ...prev]);
+          const nextList = [rec, ...atendimentosRef.current];
+          atendimentosRef.current = nextList;
+          setAtendimentos(nextList);
           setSelectedId(rec.id);
           setMobileShowDetail(true);
           await saveAtendimento(rec);
+          scheduleCloudSync(rec, 0);
           setOcrError(null);
           setPendingPrintForRetry(null);
           setIsScreenshotModalOpen(false);

@@ -1,5 +1,15 @@
 import React from "react";
-import { Bell, BellOff, ImagePlus, Plus, Search, User } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  Cloud,
+  CloudOff,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Search,
+  User,
+} from "lucide-react";
 import {
   ATENDIMENTO_STATUSES,
   type Atendimento,
@@ -21,6 +31,10 @@ interface AtendimentoListProps {
   notificationsEnabled?: boolean;
   notificationPermission?: NotificationPermissionState;
   onToggleNotifications?: () => void;
+  cloudUserEmail?: string | null;
+  isSyncingCloud?: boolean;
+  cloudSyncError?: string | null;
+  onOpenCloudSettings?: () => void;
 }
 
 function formatRowTime(iso: string): string {
@@ -76,6 +90,10 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   notificationsEnabled = false,
   notificationPermission = "default",
   onToggleNotifications,
+  cloudUserEmail,
+  isSyncingCloud = false,
+  cloudSyncError,
+  onOpenCloudSettings,
 }) => {
   const filtered = atendimentos.filter((item) => {
     if (statusFilter !== "Todos" && item.status !== statusFilter) return false;
@@ -103,6 +121,48 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
             Conversas ({atendimentos.length})
           </h2>
           <div className="flex items-center gap-1.5">
+            {onOpenCloudSettings && (
+              <button
+                type="button"
+                onClick={onOpenCloudSettings}
+                title={
+                  cloudUserEmail
+                    ? cloudSyncError
+                      ? `Erro na sincronização (${cloudUserEmail})`
+                      : isSyncingCloud
+                        ? `Sincronizando ${cloudUserEmail}...`
+                        : `Sincronização ativa: ${cloudUserEmail}`
+                    : "Conectar conta Google para sincronizar entre aparelhos"
+                }
+                aria-label={
+                  cloudUserEmail
+                    ? "Status da sincronização na nuvem"
+                    : "Conectar sincronização na nuvem"
+                }
+                className={`relative inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                  cloudUserEmail
+                    ? cloudSyncError
+                      ? "border-red-300 bg-red-50 text-red-700"
+                      : "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
+                    : "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                }`}
+              >
+                {isSyncingCloud ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : cloudUserEmail ? (
+                  <>
+                    <Cloud className="h-4 w-4" />
+                    <span
+                      className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${
+                        cloudSyncError ? "bg-red-500" : "bg-[#25d366]"
+                      }`}
+                    />
+                  </>
+                ) : (
+                  <CloudOff className="h-4 w-4" />
+                )}
+              </button>
+            )}
             {onToggleNotifications && (
               <button
                 type="button"

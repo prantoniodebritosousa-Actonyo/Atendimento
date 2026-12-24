@@ -255,7 +255,10 @@ function buildMessageCreatePayload(
     Number.isFinite(msg.deliveryErrorCode) &&
     msg.deliveryErrorCode >= 0
   ) {
-    payload.deliveryErrorCode = Math.floor(msg.deliveryErrorCode);
+    payload.deliveryErrorCode = Math.min(
+      9999999,
+      Math.floor(msg.deliveryErrorCode)
+    );
   }
   if (msg.wamid) {
     payload.wamid = clampStr(msg.wamid, 200);
@@ -300,10 +303,23 @@ export async function syncAtendimentoToCloud(
     }
 
     if (existsRemote) {
-      await updateDoc(
-        atendRef,
-        buildAtendimentoPayload(record, userId, false) as unknown as Record<string, unknown>
-      );
+      try {
+        await updateDoc(
+          atendRef,
+          buildAtendimentoPayload(record, userId, false) as unknown as Record<string, unknown>
+        );
+      } catch (updateErr) {
+        const msg = updateErr instanceof Error ? updateErr.message : String(updateErr);
+        if (msg.includes("not-found") || msg.includes("No document to update")) {
+          await setDoc(
+            atendRef,
+            buildAtendimentoPayload(record, userId, true) as unknown as Record<string, unknown>
+          );
+          syncedAtendimentoIds.add(safeAtendId);
+        } else {
+          throw updateErr;
+        }
+      }
     } else {
       await setDoc(
         atendRef,
@@ -320,6 +336,7 @@ export async function syncAtendimentoToCloud(
     ...(record.personThread ?? []),
     ...(record.pastorThread ?? []),
   ];
+  let firstMsgError: unknown = null;
   for (const msg of allMessages) {
     if (!msg.text?.trim() && !msg.imageDataUrl) continue;
     const safeMsgId = sanitizeFirestoreId(msg.wamid || msg.id);
@@ -338,29 +355,26 @@ export async function syncAtendimentoToCloud(
       safeMsgId
     );
     try {
+      const clampedCode =
+        typeof msg.deliveryErrorCode === "number" &&
+        Number.isFinite(msg.deliveryErrorCode) &&
+        msg.deliveryErrorCode >= 0
+          ? Math.min(9999999, Math.floor(msg.deliveryErrorCode))
+          : undefined;
+      const updatePatch = {
+        ...(msg.deliveryStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
+        ...(msg.deliveryError ? { deliveryError: clampStr(msg.deliveryError, 600) } : {}),
+        ...(clampedCode !== undefined ? { deliveryErrorCode: clampedCode } : {}),
+        ...(msg.recipientWaId ? { recipientWaId: clampStr(msg.recipientWaId, 40) } : {}),
+        updatedAt: serverTimestamp(),
+      };
       const alreadySynced = syncedMessageState.has(cacheKey);
       if (alreadySynced) {
-        await updateDoc(msgRef, {
-          ...(msg.deliveryStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
-          ...(msg.deliveryError ? { deliveryError: clampStr(msg.deliveryError, 600) } : {}),
-          ...(typeof msg.deliveryErrorCode === "number"
-            ? { deliveryErrorCode: Math.floor(msg.deliveryErrorCode) }
-            : {}),
-          ...(msg.recipientWaId ? { recipientWaId: clampStr(msg.recipientWaId, 40) } : {}),
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(msgRef, updatePatch);
       } else {
         const snap = await getDoc(msgRef);
         if (snap.exists()) {
-          await updateDoc(msgRef, {
-            ...(msg.deliveryStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
-            ...(msg.deliveryError ? { deliveryError: clampStr(msg.deliveryError, 600) } : {}),
-            ...(typeof msg.deliveryErrorCode === "number"
-              ? { deliveryErrorCode: Math.floor(msg.deliveryErrorCode) }
-              : {}),
-            ...(msg.recipientWaId ? { recipientWaId: clampStr(msg.recipientWaId, 40) } : {}),
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(msgRef, updatePatch);
         } else {
           await setDoc(
             msgRef,
@@ -370,8 +384,15 @@ export async function syncAtendimentoToCloud(
       }
       syncedMessageState.set(cacheKey, fingerprint);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, msgPath);
+      try {
+        handleFirestoreError(err, OperationType.WRITE, msgPath);
+      } catch (wrapped) {
+        if (!firstMsgError) firstMsgError = wrapped;
+      }
     }
+  }
+  if (firstMsgError) {
+    throw firstMsgError;
   }
 }
 
@@ -456,9 +477,8 @@ export async function loadCloudAtendimentos(
     personThread.sort(sortAsc);
     pastorThread.sort(sortAsc);
 
-    const matchedChurch = data.churchId
-      ? directory.find((c) => c.id === data.churchId)
-      : undefined;
+    const matchedChurch = resolveCloudChurch(data, directory);
+    const pastorOverride = resolveCloudPastorOverride(data, matchedChurch);
 
     const record: Atendimento = {
       id: safeAtendId,
@@ -475,6 +495,7 @@ export async function loadCloudAtendimentos(
       personLocationQuery: data.personLocationQuery,
       initialSummary: data.initialSummary,
       selectedChurch: matchedChurch,
+      ...(pastorOverride ? { selectedPastorOverride: pastorOverride } : {}),
       personMessage: data.personMessage,
       pastorMessage: data.pastorMessage,
       rawConversationText: data.rawConversationText,
@@ -566,9 +587,12 @@ export function mergeLocalAndCloudAtendimentos(
       screenshotFileName: loc.screenshotFileName,
       reportScreenshotDataUrl: loc.reportScreenshotDataUrl,
       reportScreenshotFileName: loc.reportScreenshotFileName,
-      selectedChurch: loc.selectedChurch || cloud.selectedChurch,
+      selectedChurch:
+        base.selectedChurch || cloud.selectedChurch || loc.selectedChurch,
       selectedPastorOverride:
-        loc.selectedPastorOverride || cloud.selectedPastorOverride,
+        base.selectedPastorOverride ||
+        cloud.selectedPastorOverride ||
+        loc.selectedPastorOverride,
       personThread: mergedPerson,
       pastorThread: mergedPastor,
     };
@@ -619,6 +643,79 @@ export async function deleteCloudAtendimento(
   }
 }
 
+function normalizeKey(value?: string): string {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function resolveCloudChurch(
+  data: CloudAtendimentoDoc,
+  directory: ChurchDirectoryEntry[]
+): ChurchDirectoryEntry | undefined {
+  if (data.churchId) {
+    const byId = directory.find((c) => c.id === data.churchId);
+    if (byId) return byId;
+  }
+
+  const nameNorm = normalizeKey(data.churchName);
+  const cityNorm = normalizeKey(data.churchCity);
+  if (nameNorm) {
+    const byNameAndCity = directory.find(
+      (c) =>
+        normalizeKey(c.church) === nameNorm &&
+        (!cityNorm || normalizeKey(c.city) === cityNorm)
+    );
+    if (byNameAndCity) return byNameAndCity;
+  }
+
+  if (data.churchName?.trim()) {
+    return {
+      id: data.churchId || `cloud-${sanitizeFirestoreId(data.churchName)}`,
+      region: "",
+      church: data.churchName,
+      type: data.churchName.toLowerCase().includes("sede") ||
+        data.churchName.toLowerCase().includes("catedral")
+        ? "Sede Regional"
+        : "Igreja Local",
+      city: data.churchCity || "",
+      neighborhood: "",
+      fullAddress: data.churchFullAddress || "",
+      serviceHours: "",
+      pastorName: data.pastorName || "",
+      pastorPhone: data.pastorPhone || "",
+      notes: "",
+    };
+  }
+
+  return undefined;
+}
+
+function resolveCloudPastorOverride(
+  data: CloudAtendimentoDoc,
+  church?: ChurchDirectoryEntry
+): Atendimento["selectedPastorOverride"] | undefined {
+  const pName = data.pastorName?.trim() || "";
+  const pPhone = data.pastorPhone?.trim() || "";
+  if (!pName && !pPhone) return undefined;
+  if (
+    church &&
+    normalizeKey(church.pastorName) === normalizeKey(pName) &&
+    normalizeKey(church.pastorPhone) === normalizeKey(pPhone)
+  ) {
+    return undefined;
+  }
+  return {
+    id: `cloud-pastor-${sanitizeFirestoreId(pName || pPhone)}`,
+    name: pName || church?.pastorName || "Pastor",
+    phone: pPhone || church?.pastorPhone || "",
+    role: "Pastor selecionado",
+  };
+}
+
 function mapCloudAtendimentoDoc(
   safeAtendId: string,
   data: CloudAtendimentoDoc,
@@ -626,9 +723,8 @@ function mapCloudAtendimentoDoc(
 ): Atendimento {
   const createdAtIso = toIsoStringSafe(data.createdAt, new Date().toISOString());
   const updatedAtIso = toIsoStringSafe(data.updatedAt, createdAtIso);
-  const matchedChurch = data.churchId
-    ? directory.find((c) => c.id === data.churchId)
-    : undefined;
+  const matchedChurch = resolveCloudChurch(data, directory);
+  const pastorOverride = resolveCloudPastorOverride(data, matchedChurch);
 
   return {
     id: safeAtendId,
@@ -645,6 +741,7 @@ function mapCloudAtendimentoDoc(
     personLocationQuery: data.personLocationQuery,
     initialSummary: data.initialSummary,
     selectedChurch: matchedChurch,
+    ...(pastorOverride ? { selectedPastorOverride: pastorOverride } : {}),
     personMessage: data.personMessage,
     pastorMessage: data.pastorMessage,
     rawConversationText: data.rawConversationText,
