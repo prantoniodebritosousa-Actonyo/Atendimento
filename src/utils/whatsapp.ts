@@ -461,6 +461,41 @@ export function buildPersonWelcomeMessage(params: {
   return appendSignature(body, params.senderConfig.signature);
 }
 
+export function isRegionalHeadquarters(
+  church?: ChurchDirectoryEntry
+): boolean {
+  if (!church) return false;
+  const hay = `${church.type} ${church.church}`
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return hay.includes("sede") || hay.includes("catedral");
+}
+
+function formatChurchAttendanceHoursBlock(
+  church: ChurchDirectoryEntry
+): string {
+  if (isRegionalHeadquarters(church)) {
+    return (
+      `⏰ *Horários de Atendimento:*\n` +
+      `Por ser uma *Sede*, temos atendimento disponível nos seguintes horários:\n` +
+      `• *Segunda a sábado:*\n` +
+      `  Manhã: *9h e 11h*\n` +
+      `  Tarde: *14h, 16h30 e 17h*\n` +
+      `• *Domingo:* das *14h às 17h*\n\n` +
+      `Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a) com calma.`
+    );
+  }
+
+  return (
+    `⏰ *Horários de Atendimento:*\n` +
+    `Temos atendimento disponível nos seguintes horários:\n` +
+    `• *Manhã:* *9h, 10h e 11h*\n` +
+    `• *Tarde:* *14h, 16h30, 17h e 18h*\n\n` +
+    `Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a) com calma.`
+  );
+}
+
 /**
  * Etapa 3 — Modelo opcional com Endereço da Igreja + Google Maps (após 1º contato)
  */
@@ -479,9 +514,7 @@ export function buildPersonChurchAddressMessage(params: {
   const address =
     params.church.fullAddress ||
     `${params.church.neighborhood}, ${params.church.city}`;
-  const horariosBlock = params.church.serviceHours.trim()
-    ? `⏰ *Horários de Cultos:* ${params.church.serviceHours.trim()}\nNos intervalos entre as reuniões, nossa equipe e o pastor estão à disposição para atendê-lo(a) pessoalmente.`
-    : `⏰ *Atendimento Presencial:* Os atendimentos acontecem durante o dia, nos intervalos entre as reuniões. Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a).`;
+  const horariosBlock = formatChurchAttendanceHoursBlock(params.church);
 
   const body = renderTemplateVariables(templates.personChurchAddress, {
     nome: firstName,
@@ -596,9 +629,7 @@ export function extractPersonChurchAddressTemplate(params: {
     const address =
       params.church.fullAddress ||
       `${params.church.neighborhood}, ${params.church.city}`;
-    const horariosBlock = params.church.serviceHours.trim()
-      ? `⏰ *Horários de Cultos:* ${params.church.serviceHours.trim()}\nNos intervalos entre as reuniões, nossa equipe e o pastor estão à disposição para atendê-lo(a) pessoalmente.`
-      : `⏰ *Atendimento Presencial:* Os atendimentos acontecem durante o dia, nos intervalos entre as reuniões. Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a).`;
+    const horariosBlock = formatChurchAttendanceHoursBlock(params.church);
 
     tpl = replaceLiteralAll(tpl, horariosBlock, "{horarios}");
     tpl = replaceLiteralAll(tpl, mapsUrl, "{maps}");
@@ -929,77 +960,6 @@ export function formatThreadTranscript(params: {
       return `[${timeLabel}] ${who}: ${m.text}`;
     })
     .join("\n\n");
-}
-
-export function isRegionalHeadquarters(
-  church?: ChurchDirectoryEntry
-): boolean {
-  if (!church) return false;
-  const hay = `${church.type} ${church.church}`
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-  return hay.includes("sede") || hay.includes("catedral");
-}
-
-export function buildPersonServiceHoursMessage(params: {
-  personName: string;
-  church?: ChurchDirectoryEntry;
-  senderConfig: SenderConfig;
-}): string {
-  const firstName = params.personName.trim().split(/\s+/)[0] || "";
-  const greeting = firstName ? `Olá, ${firstName}! Tudo bem?` : "Olá! Tudo bem?";
-
-  const church = params.church;
-  const locationLabel = church
-    ? `na *${church.church}*${
-        church.fullAddress || church.city
-          ? ` (${church.fullAddress || church.city})`
-          : ""
-      }`
-    : "na igreja indicada";
-
-  const customHours = church?.serviceHours?.trim() || "";
-  const isSede = isRegionalHeadquarters(church);
-
-  let scheduleBlock: string;
-  if (customHours) {
-    scheduleBlock =
-      `⏰ *Horários de cultos nesta unidade:*\n` +
-      `• ${customHours}`;
-  } else if (isSede) {
-    scheduleBlock =
-      `⏰ *Horários habituais dos cultos (Sede Regional):*\n` +
-      `• 7h • 10h • 12h • 15h • 18h • 19h30`;
-  } else {
-    scheduleBlock =
-      `⏰ *Horários habituais dos cultos:*\n` +
-      `• Manhã: *7h ou 8h*\n` +
-      `• Tarde: *15h*\n` +
-      `• Noite: *19h ou 19h30*`;
-  }
-
-  const durationHint =
-    !customHours && isSede
-      ? `• Manhã e tarde (durante a semana): cerca de *1 hora* — bons horários para atendimento: logo após as 8h, 11h, 13h ou 16h\n` +
-        `• Noite (durante a semana) e fim de semana: cerca de *1 hora e meia (1h30)*`
-      : `• Manhã e tarde (durante a semana): cerca de *1 hora*\n` +
-        `• Noite (durante a semana) e fim de semana: cerca de *1 hora e meia (1h30)*`;
-
-  const closing =
-    !customHours && !isSede
-      ? `Qual horário fica melhor para você ir até a igreja? Se quiser confirmar o horário exato de início na sua unidade, me avise que verifico para você!`
-      : `Qual horário fica melhor para você ir até a igreja? Se preferir, posso avisar o pastor do horário aproximado em que você pretende chegar.`;
-
-  const body =
-    `${greeting}\n\n` +
-    `Para o seu atendimento presencial ${locationLabel}, o ideal é comparecer *nos intervalos entre os horários de cultos*, assim o pastor consegue atendê-lo(a) com calma.\n\n` +
-    `${scheduleBlock}\n\n` +
-    `🕒 *Duração aproximada de cada culto:*\n` +
-    `${durationHint}\n\n` +
-    `${closing}`;
-
-  return appendSignature(body, params.senderConfig.signature);
 }
 
 export function buildPersonConfirmTimeMessage(params: {
