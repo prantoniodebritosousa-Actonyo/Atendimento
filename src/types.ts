@@ -193,6 +193,9 @@ export interface AppSettings {
   senderConfig: SenderConfig;
   directoryUpdatedAt?: string;
   directorySourceLabel?: string;
+  directorySheetUrl?: string;
+  directoryAutoSync?: boolean;
+  directoryContentHash?: string;
 }
 
 export interface BackupPayload {

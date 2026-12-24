@@ -268,6 +268,9 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
       JSON.stringify({
         directoryUpdatedAt: settings.directoryUpdatedAt,
         directorySourceLabel: settings.directorySourceLabel,
+        directorySheetUrl: settings.directorySheetUrl,
+        directoryAutoSync: settings.directoryAutoSync,
+        directoryContentHash: settings.directoryContentHash,
       })
     );
   } catch {

@@ -72,6 +72,13 @@ interface SettingsModalProps {
   onUpdateSenderConfig: (next: SenderConfig) => void;
   directory: ChurchDirectoryEntry[];
   onSaveDirectory: (next: ChurchDirectoryEntry[], label: string) => void;
+  isSyncingDirectory?: boolean;
+  onSyncDirectoryUrl?: (
+    url: string,
+    forceSaveMeta?: boolean
+  ) => Promise<{ updated: boolean; count: number; format: "csv" | "xlsx" } | null>;
+  onToggleDirectoryAutoSync?: (enabled: boolean) => Promise<void>;
+  onDisconnectDirectoryUrl?: () => Promise<void>;
   onExportBackup: () => void;
   onImportBackup: (payload: BackupPayload) => Promise<void>;
   cloudUserEmail?: string | null;
@@ -101,6 +108,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateSenderConfig,
   directory,
   onSaveDirectory,
+  isSyncingDirectory = false,
+  onSyncDirectoryUrl,
+  onToggleDirectoryAutoSync,
+  onDisconnectDirectoryUrl,
   onExportBackup,
   onImportBackup,
   cloudUserEmail,
@@ -131,7 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Directory search & import state
   const [dirSearch, setDirSearch] = useState("");
-  const [importMode, setImportMode] = useState<"none" | "link" | "paste">(
+  const [importMode, setImportMode] = useState<"none" | "paste">(
     "none"
   );
   const [sheetUrl, setSheetUrl] = useState("");
@@ -171,10 +182,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTemplatesSavedNotice(false);
       setDirMessage(null);
       setDirError(null);
+      setSheetUrl(settings.directorySheetUrl || "");
       setBackupMessage(null);
       setBackupError(null);
     }
-  }, [isOpen, initialTab, settings.senderConfig]);
+  }, [isOpen, initialTab, settings.senderConfig, settings.directorySheetUrl]);
 
   const filteredDirectory = useMemo(() => {
     const q = normalizeText(dirSearch);
@@ -200,20 +212,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleImportFromUrl = async () => {
-    if (!sheetUrl.trim()) {
-      setDirError("Informe o link público do Google Sheets ou arquivo CSV.");
+    const targetUrl = sheetUrl.trim();
+    if (!targetUrl) {
+      setDirError("Cole o link compartilhado do Google Sheets ou Google Drive.");
       return;
     }
     setIsFetchingSheet(true);
     setDirError(null);
     setDirMessage(null);
     try {
+      if (onSyncDirectoryUrl) {
+        const res = await onSyncDirectoryUrl(targetUrl, true);
+        if (res) {
+          setDirMessage(
+            res.updated
+              ? `Sincronização automática ativada! ${res.count} registros atualizados da planilha.`
+              : `Planilha já está atualizada (${res.count} registros). Sincronização automática ativa.`
+          );
+        }
+        return;
+      }
       const { ok, data } = await safeFetchJson<{ rawText?: string }>(
         "/api/fetch-sheet",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: sheetUrl.trim() }),
+          body: JSON.stringify({ url: targetUrl }),
         }
       );
       if (!ok) {
@@ -229,8 +253,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setDirMessage(
         `${parsed.length} registros importados com sucesso da planilha online.`
       );
-      setImportMode("none");
-      setSheetUrl("");
     } catch (err) {
       setDirError(
         err instanceof Error ? err.message : "Erro ao importar planilha."
@@ -1323,20 +1345,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      setImportMode(importMode === "link" ? "none" : "link")
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                      importMode === "link"
-                        ? "border-blue-600 bg-blue-50 text-blue-800"
-                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    <Link2 className="h-3.5 w-3.5" />
-                    Google Sheets
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
                       setImportMode(importMode === "paste" ? "none" : "paste")
                     }
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
@@ -1408,32 +1416,110 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {importMode === "link" && (
-                <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row">
+              {/* Sincronização Automática via Google Sheets / Drive */}
+              <div className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Link2 className="h-4 w-4 shrink-0 text-blue-700" />
+                    <span className="text-xs font-semibold text-slate-900">
+                      Atualização automática (Google Sheets / Drive)
+                    </span>
+                  </div>
+                  {settings.directorySheetUrl && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        settings.directoryAutoSync !== false
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {settings.directoryAutoSync !== false
+                        ? "Auto ativa"
+                        : "Pausada"}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                  Cole o link compartilhado da planilha (&ldquo;Qualquer pessoa com o link pode ver&rdquo;). O app verifica e atualiza automaticamente ao abrir, ao voltar para o app e a cada 5 minutos.
+                </p>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     type="url"
                     value={sheetUrl}
                     onChange={(e) => setSheetUrl(e.target.value)}
                     placeholder="https://docs.google.com/spreadsheets/d/..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="min-h-[42px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
                   />
                   <button
                     type="button"
                     onClick={handleImportFromUrl}
-                    disabled={isFetchingSheet}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                    disabled={isFetchingSheet || isSyncingDirectory}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap sm:min-h-0"
                   >
-                    {isFetchingSheet ? (
+                    {isFetchingSheet || isSyncingDirectory ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Carregando...
+                        Sincronizando...
+                      </>
+                    ) : settings.directorySheetUrl &&
+                      sheetUrl.trim() === settings.directorySheetUrl ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Atualizar agora
                       </>
                     ) : (
-                      "Importar Link"
+                      "Salvar e Sincronizar"
                     )}
                   </button>
                 </div>
-              )}
+
+                {settings.directorySheetUrl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600">
+                    <span>
+                      {settings.directoryUpdatedAt
+                        ? `Última verificação: ${new Date(
+                            settings.directoryUpdatedAt
+                          ).toLocaleString("pt-BR")}`
+                        : "Pronto para sincronizar"}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {onToggleDirectoryAutoSync && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onToggleDirectoryAutoSync(
+                              settings.directoryAutoSync === false
+                            )
+                          }
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          {settings.directoryAutoSync !== false
+                            ? "Pausar auto"
+                            : "Reativar auto"}
+                        </button>
+                      )}
+                      {onDisconnectDirectoryUrl && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onDisconnectDirectoryUrl();
+                            setSheetUrl("");
+                            setDirError(null);
+                            setDirMessage(
+                              "Link desconectado. Os dados atuais permanecem salvos no app."
+                            );
+                          }}
+                          className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                        >
+                          Desconectar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {importMode === "paste" && (
                 <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">

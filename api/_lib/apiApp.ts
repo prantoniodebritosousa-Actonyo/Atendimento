@@ -276,6 +276,7 @@ function normalizeGoogleSheetsCsvUrl(parsed: URL): string {
       if (parsed.pathname.includes("/d/e/")) {
         const out = new URL(parsed.toString());
         out.searchParams.set("output", "csv");
+        out.searchParams.set("_cb", String(Date.now()));
         return out.toString();
       }
       const gidFromHash = parsed.hash.match(/gid=(\d+)/)?.[1];
@@ -286,9 +287,25 @@ function normalizeGoogleSheetsCsvUrl(parsed: URL): string {
       );
       exportUrl.searchParams.set("format", "csv");
       if (gid) exportUrl.searchParams.set("gid", gid);
+      exportUrl.searchParams.set("_cb", String(Date.now()));
       return exportUrl.toString();
     }
   }
+
+  // Google Drive shared file links (Excel .xlsx or CSV stored in Drive)
+  if (parsed.hostname === "drive.google.com") {
+    const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+    const idFromQuery = parsed.searchParams.get("id");
+    const fileId = fileMatch?.[1] || idFromQuery;
+    if (fileId && /^[a-zA-Z0-9_-]+$/.test(fileId)) {
+      const dlUrl = new URL("https://drive.google.com/uc");
+      dlUrl.searchParams.set("export", "download");
+      dlUrl.searchParams.set("id", fileId);
+      dlUrl.searchParams.set("_cb", String(Date.now()));
+      return dlUrl.toString();
+    }
+  }
+
   return parsed.toString();
 }
 
@@ -992,8 +1009,10 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         fetchRes = await fetch(currentUrl, {
           headers: {
             Accept:
-              "text/csv,text/tab-separated-values,text/plain;q=0.9,*/*;q=0.8",
+              "text/csv,text/tab-separated-values,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;q=0.9,*/*;q=0.8",
             "User-Agent": "Atendimento-SP-SheetSync/1.0",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            Pragma: "no-cache",
           },
           redirect: "manual",
           signal: AbortSignal.timeout(12000),
@@ -1020,13 +1039,37 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         return;
       }
 
-      const contentType = fetchRes.headers.get("content-type") ?? "";
-      const text = await fetchRes.text();
+      const contentType = (fetchRes.headers.get("content-type") ?? "").toLowerCase();
+      const buffer = Buffer.from(await fetchRes.arrayBuffer());
 
-      if (text.length > 5_000_000) {
+      if (buffer.byteLength > 5_000_000) {
         res.status(400).json({ error: "Planilha excede o limite de 5 MB." });
         return;
       }
+
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+
+      const isZipXlsx =
+        contentType.includes("spreadsheetml") ||
+        contentType.includes("ms-excel") ||
+        (buffer.byteLength >= 4 &&
+          buffer[0] === 0x50 &&
+          buffer[1] === 0x4b &&
+          buffer[2] === 0x03 &&
+          buffer[3] === 0x04);
+
+      if (isZipXlsx) {
+        res.json({
+          format: "xlsx_base64",
+          base64: buffer.toString("base64"),
+          resolvedUrl: finalParsed.toString(),
+        });
+        return;
+      }
+
+      const text = buffer.toString("utf8");
 
       if (
         contentType.includes("text/html") &&
@@ -1039,7 +1082,11 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
         return;
       }
 
-      res.json({ rawText: text, resolvedUrl: finalParsed.toString() });
+      res.json({
+        format: "csv",
+        rawText: text,
+        resolvedUrl: finalParsed.toString(),
+      });
     } catch (err) {
       console.error("Error fetching sheet:", err);
       const message =

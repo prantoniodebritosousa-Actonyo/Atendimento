@@ -43,6 +43,10 @@ import {
   resolvePastorContact,
 } from "./utils/blocoBauruSearch";
 import {
+  computeDirectoryHash,
+  fetchDirectoryFromSheetUrl,
+} from "./utils/directorySync";
+import {
   DEFAULT_SETTINGS,
   deleteAtendimento,
   loadAllData,
@@ -262,6 +266,11 @@ export default function App() {
 
   const directoryRef = useRef<ChurchDirectoryEntry[]>(directory);
   directoryRef.current = directory;
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const [isSyncingDirectory, setIsSyncingDirectory] = useState(false);
+  const isSyncingDirectoryRef = useRef(false);
+  const lastDirAutoCheckRef = useRef(0);
 
   // Firebase Cloud Persistence (90-day / 3-month minimum retention)
   const [cloudUser, setCloudUser] = useState<FirebaseUser | null>(null);
@@ -1572,15 +1581,150 @@ export default function App() {
     nextDir: ChurchDirectoryEntry[],
     label: string
   ) => {
+    const isRestoreOfficial = label === BLOCO_BAURU_DIRECTORY_LABEL;
     setDirectory(nextDir);
     const nextSettings: AppSettings = {
-      ...settings,
+      ...settingsRef.current,
       directorySourceLabel: label,
       directoryUpdatedAt: new Date().toISOString(),
+      directoryContentHash: computeDirectoryHash(nextDir),
+      ...(isRestoreOfficial
+        ? { directorySheetUrl: undefined, directoryAutoSync: false }
+        : {}),
     };
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
     await Promise.all([saveDirectory(nextDir), saveSettings(nextSettings)]);
   };
+
+  const syncDirectoryFromSheetUrl = useCallback(
+    async (
+      rawUrl: string,
+      options?: { silent?: boolean; forceSaveMeta?: boolean }
+    ): Promise<{ updated: boolean; count: number; format: "csv" | "xlsx" } | null> => {
+      const cleanUrl = rawUrl.trim();
+      if (!cleanUrl || isSyncingDirectoryRef.current) return null;
+      isSyncingDirectoryRef.current = true;
+      lastDirAutoCheckRef.current = Date.now();
+      setIsSyncingDirectory(true);
+      try {
+        const result = await fetchDirectoryFromSheetUrl(cleanUrl);
+        const currentSettings = settingsRef.current;
+        const hasChanged =
+          options?.forceSaveMeta ||
+          result.hash !== currentSettings.directoryContentHash ||
+          result.entries.length !== directoryRef.current.length;
+
+        const nowIso = new Date().toISOString();
+        const sourceTag = result.format === "xlsx" ? "Google Drive" : "Google Sheets";
+        const nextSettings: AppSettings = {
+          ...currentSettings,
+          directorySheetUrl: cleanUrl,
+          directoryAutoSync: true,
+          directoryUpdatedAt: nowIso,
+          directoryContentHash: result.hash,
+          directorySourceLabel: `${sourceTag} (${result.entries.length} registros · auto)`,
+        };
+
+        if (hasChanged) {
+          directoryRef.current = result.entries;
+          setDirectory(result.entries);
+          settingsRef.current = nextSettings;
+          setSettings(nextSettings);
+          await Promise.all([
+            saveDirectory(result.entries),
+            saveSettings(nextSettings),
+          ]);
+          return { updated: true, count: result.entries.length, format: result.format };
+        }
+
+        // Content unchanged — still update check timestamp quietly
+        settingsRef.current = nextSettings;
+        setSettings(nextSettings);
+        await saveSettings(nextSettings);
+        return { updated: false, count: result.entries.length, format: result.format };
+      } catch (err) {
+        if (!options?.silent) {
+          throw err;
+        }
+        console.warn("Auto directory sync skipped:", err);
+        return null;
+      } finally {
+        isSyncingDirectoryRef.current = false;
+        setIsSyncingDirectory(false);
+      }
+    },
+    []
+  );
+
+  const handleToggleDirectoryAutoSync = async (enabled: boolean) => {
+    const nextSettings: AppSettings = {
+      ...settingsRef.current,
+      directoryAutoSync: enabled,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    await saveSettings(nextSettings);
+  };
+
+  const handleDisconnectDirectoryUrl = async () => {
+    const nextSettings: AppSettings = {
+      ...settingsRef.current,
+      directorySheetUrl: undefined,
+      directoryAutoSync: false,
+      directorySourceLabel: `${directoryRef.current.length} registros (local)`,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    await saveSettings(nextSettings);
+  };
+
+  // Automatic background sync from shared Google Sheets / Drive URL
+  useEffect(() => {
+    if (!isLoaded) return;
+    const sheetUrl = settings.directorySheetUrl?.trim();
+    if (!sheetUrl || settings.directoryAutoSync === false) return;
+
+    const AUTO_MIN_INTERVAL_MS = 60_000;
+    const triggerCheck = (ignoreThrottle = false) => {
+      if (
+        !ignoreThrottle &&
+        Date.now() - lastDirAutoCheckRef.current < AUTO_MIN_INTERVAL_MS
+      ) {
+        return;
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      void syncDirectoryFromSheetUrl(sheetUrl, { silent: true });
+    };
+
+    // Initial check when app opens (or URL is first loaded)
+    triggerCheck(false);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") triggerCheck(false);
+    };
+    const onFocus = () => triggerCheck(false);
+    const onOnline = () => triggerCheck(true);
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") triggerCheck(true);
+    }, 5 * 60_000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    isLoaded,
+    settings.directorySheetUrl,
+    settings.directoryAutoSync,
+    syncDirectoryFromSheetUrl,
+  ]);
 
   const handleExportBackup = () => {
     const payload: BackupPayload = {
@@ -2198,6 +2342,12 @@ export default function App() {
         onUpdateSenderConfig={handleUpdateSenderConfig}
         directory={directory}
         onSaveDirectory={handleSaveDirectory}
+        isSyncingDirectory={isSyncingDirectory}
+        onSyncDirectoryUrl={(url, forceSaveMeta) =>
+          syncDirectoryFromSheetUrl(url, { silent: false, forceSaveMeta })
+        }
+        onToggleDirectoryAutoSync={handleToggleDirectoryAutoSync}
+        onDisconnectDirectoryUrl={handleDisconnectDirectoryUrl}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         cloudUserEmail={cloudUser?.email ?? null}
