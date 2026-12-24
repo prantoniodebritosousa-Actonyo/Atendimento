@@ -58,6 +58,7 @@ import {
   buildPastorReferralMessage,
   buildPersonChurchAddressMessage,
   buildPersonConfirmTimeMessage,
+  buildPersonServiceHoursMessage,
   buildPersonWelcomeMessage,
   buildWhatsAppLink,
   buildWhatsAppShareLink,
@@ -1672,6 +1673,23 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                           },
                         ]
                       : []),
+                    {
+                      id: "service-hours",
+                      label: "Horários de Atendimento",
+                      icon: "clock",
+                      variant: "blue",
+                      onClick: () => {
+                        setPersonTemplateKind("custom");
+                        applySyncedUpdates({
+                          personMessageCustom: true,
+                          personMessage: buildPersonServiceHoursMessage({
+                            personName: atendimento.personName,
+                            church: atendimento.selectedChurch,
+                            senderConfig,
+                          }),
+                        });
+                      },
+                    },
                     {
                       id: "confirm-time",
                       label: "Confirmar Horário",
