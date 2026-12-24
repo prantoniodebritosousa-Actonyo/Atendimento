@@ -120,6 +120,8 @@ interface CloudAtendimentoDoc {
   unreadPersonCount: number;
   unreadPastorCount: number;
   retentionDays: number;
+  archived?: boolean;
+  archivedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -178,6 +180,10 @@ function buildAtendimentoPayload(
     unreadPersonCount: Math.max(0, Math.min(100000, Math.floor(record.unreadPersonCount ?? 0))),
     unreadPastorCount: Math.max(0, Math.min(100000, Math.floor(record.unreadPastorCount ?? 0))),
     retentionDays: CONVERSATION_RETENTION_DAYS,
+    archived: Boolean(record.archived),
+    ...(record.archived && record.archivedAt
+      ? { archivedAt: clampStr(record.archivedAt, 40) }
+      : {}),
     updatedAt: serverTimestamp(),
   };
 
@@ -503,6 +509,8 @@ export async function loadCloudAtendimentos(
       formattedWhatsappReport: data.formattedWhatsappReport,
       unreadPersonCount: data.unreadPersonCount,
       unreadPastorCount: data.unreadPastorCount,
+      ...(data.archived ? { archived: true } : { archived: false }),
+      ...(data.archivedAt ? { archivedAt: data.archivedAt } : {}),
       personThread,
       pastorThread,
     };
@@ -749,6 +757,8 @@ function mapCloudAtendimentoDoc(
     formattedWhatsappReport: data.formattedWhatsappReport,
     unreadPersonCount: data.unreadPersonCount,
     unreadPastorCount: data.unreadPastorCount,
+    ...(data.archived ? { archived: true } : { archived: false }),
+    ...(data.archivedAt ? { archivedAt: data.archivedAt } : {}),
     personThread: [],
     pastorThread: [],
   };
@@ -908,4 +918,48 @@ export function subscribeCloudMessages(
       }
     }
   );
+}
+
+/**
+ * Busca sob demanda todas as mensagens de um atendimento guardado na nuvem
+ * para exportação/download completo mesmo em outro celular.
+ */
+export async function loadCloudAtendimentoMessages(
+  userId: string,
+  atendimentoId: string
+): Promise<{
+  personThread: ConversationMessage[];
+  pastorThread: ConversationMessage[];
+}> {
+  const safeAtendId = sanitizeFirestoreId(atendimentoId);
+  const msgColPath = `users/${userId}/atendimentos/${safeAtendId}/messages`;
+  const personThread: ConversationMessage[] = [];
+  const pastorThread: ConversationMessage[] = [];
+
+  try {
+    const q = query(
+      collection(db, "users", userId, "atendimentos", safeAtendId, "messages"),
+      where("ownerId", "==", userId),
+      limit(400)
+    );
+    const snap = await getDocs(q);
+    for (const docSnap of snap.docs) {
+      const m = docSnap.data() as CloudMessageDoc;
+      const convMsg = mapCloudMessageDoc(safeAtendId, docSnap.id, m);
+      if (convMsg.channel === "pastor") {
+        pastorThread.push(convMsg);
+      } else {
+        personThread.push(convMsg);
+      }
+    }
+    const sortAsc = (a: ConversationMessage, b: ConversationMessage) =>
+      (new Date(a.timestamp).getTime() || 0) -
+      (new Date(b.timestamp).getTime() || 0);
+    personThread.sort(sortAsc);
+    pastorThread.sort(sortAsc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, msgColPath);
+  }
+
+  return { personThread, pastorThread };
 }

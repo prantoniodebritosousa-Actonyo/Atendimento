@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  Archive,
   Bell,
   BellOff,
   Check,
@@ -11,6 +12,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  FileText,
   Link2,
   Loader2,
   LogOut,
@@ -31,6 +33,7 @@ import {
 } from "../data/blocoBauruDirectory";
 import type {
   AppSettings,
+  Atendimento,
   BackupPayload,
   ChurchDirectoryEntry,
   MessageTemplates,
@@ -92,6 +95,11 @@ interface SettingsModalProps {
   onCloudSignOut?: () => Promise<void>;
   onCloudSyncNow?: () => Promise<void>;
   onPruneOlderThan90Days?: () => Promise<void>;
+  archivedAtendimentos?: Atendimento[];
+  onRestoreArchived?: (id: string) => Promise<void> | void;
+  onDownloadArchivedJson?: (item: Atendimento) => Promise<void> | void;
+  onDownloadArchivedTxt?: (item: Atendimento) => Promise<void> | void;
+  onDownloadAllArchived?: () => Promise<void> | void;
   notificationPrefs?: NotificationPreferences;
   notificationPermission?: NotificationPermissionState;
   onUpdateNotificationPrefs?: (next: NotificationPreferences) => void;
@@ -125,6 +133,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCloudSignOut,
   onCloudSyncNow,
   onPruneOlderThan90Days,
+  archivedAtendimentos = [],
+  onRestoreArchived,
+  onDownloadArchivedJson,
+  onDownloadArchivedTxt,
+  onDownloadAllArchived,
   notificationPrefs,
   notificationPermission = "default",
   onUpdateNotificationPrefs,
@@ -154,6 +167,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Backup feedback
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [busyArchivedKey, setBusyArchivedKey] = useState<string | null>(null);
 
   // Meta diagnostics & template test state
   const [diagnostics, setDiagnostics] = useState<WhatsAppDiagnostics | null>(
@@ -1744,6 +1758,176 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                       Entrar com Google e Ativar Nuvem (1 ano)
                     </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Atendimentos Guardados na Nuvem (retirados da tela após finalizados) */}
+              <div className="rounded-xl border border-[#00a884]/25 bg-[#e7fce3]/35 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#00a884]/30 bg-white text-[#008069]">
+                      <Archive className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Atendimentos Guardados ({archivedAtendimentos.length})
+                      </h3>
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                        Atendimentos finalizados que foram retirados da tela principal. Ficam guardados na nuvem para baixar ou restaurar quando quiser.
+                      </p>
+                    </div>
+                  </div>
+                  {archivedAtendimentos.length > 0 && onDownloadAllArchived && (
+                    <button
+                      type="button"
+                      disabled={busyArchivedKey !== null}
+                      onClick={async () => {
+                        setBusyArchivedKey("all");
+                        setBackupError(null);
+                        try {
+                          await onDownloadAllArchived();
+                          setBackupMessage(
+                            `Download concluído: ${archivedAtendimentos.length} atendimentos guardados.`
+                          );
+                        } catch (err) {
+                          setBackupError(
+                            err instanceof Error
+                              ? err.message
+                              : "Falha ao baixar atendimentos guardados."
+                          );
+                        } finally {
+                          setBusyArchivedKey(null);
+                        }
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {busyArchivedKey === "all" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      Baixar todos (.json)
+                    </button>
+                  )}
+                </div>
+
+                {archivedAtendimentos.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[#00a884]/30 bg-white/80 px-3.5 py-3 text-xs text-slate-500">
+                    Nenhum atendimento guardado ainda. Quando um atendimento estiver finalizado (após o relato do pastor), toque em{" "}
+                    <strong className="text-slate-700">Guardar atendimento</strong>{" "}
+                    para retirá-lo da tela e mantê-lo aqui.
+                  </p>
+                ) : (
+                  <div className="custom-scrollbar max-h-72 space-y-2 overflow-y-auto pr-0.5">
+                    {archivedAtendimentos.map((item) => {
+                      const archivedDate = item.archivedAt || item.updatedAt || item.createdAt;
+                      const formattedDate = (() => {
+                        const d = new Date(archivedDate);
+                        return Number.isNaN(d.getTime())
+                          ? ""
+                          : d.toLocaleDateString("pt-BR");
+                      })();
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-900">
+                              {item.personName.trim() || "Atendimento sem nome"}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {item.selectedChurch?.church || item.personCity || "Sem igreja"}
+                              {formattedDate ? ` · Guardado em ${formattedDate}` : ""}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {onDownloadArchivedTxt && (
+                              <button
+                                type="button"
+                                disabled={busyArchivedKey !== null}
+                                onClick={async () => {
+                                  setBusyArchivedKey(`${item.id}:txt`);
+                                  setBackupError(null);
+                                  try {
+                                    await onDownloadArchivedTxt(item);
+                                  } catch (err) {
+                                    setBackupError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Falha ao baixar relato."
+                                    );
+                                  } finally {
+                                    setBusyArchivedKey(null);
+                                  }
+                                }}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
+                              >
+                                {busyArchivedKey === `${item.id}:txt` ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <FileText className="h-3 w-3 text-[#008069]" />
+                                )}
+                                Relato (.txt)
+                              </button>
+                            )}
+                            {onDownloadArchivedJson && (
+                              <button
+                                type="button"
+                                disabled={busyArchivedKey !== null}
+                                onClick={async () => {
+                                  setBusyArchivedKey(`${item.id}:json`);
+                                  setBackupError(null);
+                                  try {
+                                    await onDownloadArchivedJson(item);
+                                  } catch (err) {
+                                    setBackupError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Falha ao baixar arquivo."
+                                    );
+                                  } finally {
+                                    setBusyArchivedKey(null);
+                                  }
+                                }}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
+                              >
+                                {busyArchivedKey === `${item.id}:json` ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Download className="h-3 w-3 text-blue-700" />
+                                )}
+                                Baixar (.json)
+                              </button>
+                            )}
+                            {onRestoreArchived && (
+                              <button
+                                type="button"
+                                disabled={busyArchivedKey !== null}
+                                onClick={async () => {
+                                  setBusyArchivedKey(`${item.id}:restore`);
+                                  setBackupError(null);
+                                  try {
+                                    await onRestoreArchived(item.id);
+                                    setBackupMessage(
+                                      `"${item.personName.trim() || "Atendimento"}" restaurado para a tela principal.`
+                                    );
+                                  } finally {
+                                    setBusyArchivedKey(null);
+                                  }
+                                }}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#00a884]/35 bg-[#e7fce3]/60 px-2.5 py-1 text-[11px] font-semibold text-[#008069] hover:bg-[#e7fce3] disabled:opacity-60 whitespace-nowrap"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Restaurar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

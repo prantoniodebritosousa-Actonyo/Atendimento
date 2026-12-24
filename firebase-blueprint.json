@@ -134,6 +134,15 @@
           "type": "integer",
           "description": "Período mínimo de retenção em dias (padrão 365 dias / 1 ano)."
         },
+        "archived": {
+          "type": "boolean",
+          "description": "Indica se o atendimento finalizado foi guardado fora da lista principal."
+        },
+        "archivedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Data/hora ISO em que o atendimento foi guardado."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

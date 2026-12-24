@@ -11,9 +11,10 @@ import {
   User,
 } from "lucide-react";
 import {
-  ATENDIMENTO_STATUSES,
+  ATENDIMENTO_PROGRESS_STAGES,
+  getAtendimentoProgress,
   type Atendimento,
-  type AtendimentoStatus,
+  type AtendimentoProgressKey,
 } from "../types";
 import type { NotificationPermissionState } from "../utils/notifications";
 import { getLatestConversationMessage } from "../utils/whatsapp";
@@ -24,8 +25,8 @@ interface AtendimentoListProps {
   onSelect: (id: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  statusFilter: AtendimentoStatus | "Todos";
-  onStatusFilterChange: (status: AtendimentoStatus | "Todos") => void;
+  statusFilter: AtendimentoProgressKey | "Todos";
+  onStatusFilterChange: (status: AtendimentoProgressKey | "Todos") => void;
   onNewManual: () => void;
   onOpenScreenshotModal: () => void;
   notificationsEnabled?: boolean;
@@ -64,19 +65,6 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function getShortStatusLabel(status: AtendimentoStatus): string {
-  switch (status) {
-    case "Em Acolhimento":
-      return "Atendimento";
-    case "Igreja Definida":
-      return "Igreja";
-    case "Pastor Acionado":
-      return "Pastor";
-    default:
-      return status;
-  }
-}
-
 export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   atendimentos,
   selectedId,
@@ -95,8 +83,26 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
   cloudSyncError,
   onOpenCloudSettings,
 }) => {
-  const filtered = atendimentos.filter((item) => {
-    if (statusFilter !== "Todos" && item.status !== statusFilter) return false;
+  const activeAtendimentos = atendimentos.filter((item) => !item.archived);
+
+  const stageCounts: Record<AtendimentoProgressKey, number> = {
+    nao_iniciado: 0,
+    agendando: 0,
+    agendado: 0,
+    aguardando_pastor: 0,
+    finalizado: 0,
+  };
+  const progressById = new Map(
+    activeAtendimentos.map((item) => {
+      const info = getAtendimentoProgress(item);
+      stageCounts[info.key] += 1;
+      return [item.id, info];
+    })
+  );
+
+  const filtered = activeAtendimentos.filter((item) => {
+    const info = progressById.get(item.id)!;
+    if (statusFilter !== "Todos" && info.key !== statusFilter) return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const latestMsg = getLatestConversationMessage(item);
@@ -108,6 +114,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
       item.personPhone.toLowerCase().includes(q) ||
       item.initialSummary.toLowerCase().includes(q) ||
       (item.selectedChurch?.church ?? "").toLowerCase().includes(q) ||
+      info.label.toLowerCase().includes(q) ||
       (latestMsg?.text ?? "").toLowerCase().includes(q)
     );
   });
@@ -118,7 +125,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
       <div className="space-y-2.5 border-b border-[#e9edef] px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#111b21]">
-            Conversas ({atendimentos.length})
+            Conversas ({activeAtendimentos.length})
           </h2>
           <div className="flex items-center gap-1.5">
             {onOpenCloudSettings && (
@@ -219,7 +226,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
           />
         </div>
 
-        {/* Clean single-row status filter tabs */}
+        {/* Clean single-row automatic progress filter tabs */}
         <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
           <button
             type="button"
@@ -230,22 +237,31 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                 : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
             }`}
           >
-            Todos ({atendimentos.length})
+            Todos ({activeAtendimentos.length})
           </button>
-          {ATENDIMENTO_STATUSES.map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => onStatusFilterChange(status)}
-              className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                statusFilter === status
-                  ? "bg-[#e7fce3] text-[#008069]"
-                  : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
-              }`}
-            >
-              {getShortStatusLabel(status)}
-            </button>
-          ))}
+          {ATENDIMENTO_PROGRESS_STAGES.map((stage) => {
+            const count = stageCounts[stage.key];
+            return (
+              <button
+                key={stage.key}
+                type="button"
+                onClick={() => onStatusFilterChange(stage.key)}
+                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  statusFilter === stage.key
+                    ? stage.badgeClass
+                    : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${stage.dotClass}`}
+                />
+                <span>
+                  {stage.shortLabel}
+                  {count > 0 ? ` (${count})` : ""}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -257,16 +273,16 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
               <ImagePlus className="h-5 w-5" />
             </div>
             <p className="text-sm font-semibold text-[#111b21]">
-              {atendimentos.length === 0
-                ? "Nenhum atendimento ainda"
+              {activeAtendimentos.length === 0
+                ? "Nenhum atendimento na tela"
                 : "Nenhuma conversa encontrada"}
             </p>
             <p className="mt-1 text-xs text-[#667781]">
-              {atendimentos.length === 0
-                ? "Envie o print inicial para começar rapidamente."
+              {activeAtendimentos.length === 0
+                ? "Envie o print inicial para começar ou veja os guardados em Backup."
                 : "Tente outra busca ou filtro."}
             </p>
-            {atendimentos.length === 0 && (
+            {activeAtendimentos.length === 0 && (
               <div className="mt-4 flex flex-wrap justify-center gap-2 lg:hidden">
                 <button
                   type="button"
@@ -283,6 +299,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
           filtered.map((item) => {
             const isSelected = item.id === selectedId;
             const latestMsg = getLatestConversationMessage(item);
+            const progress = progressById.get(item.id)!;
             const unreadTotal =
               (item.unreadPersonCount ?? 0) + (item.unreadPastorCount ?? 0);
             const initials = getInitials(item.personName);
@@ -366,12 +383,21 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                     )}
                   </div>
 
-                  <p className="truncate text-[11px] text-[#8696a0]">
-                    {item.selectedChurch
-                      ? item.selectedChurch.church
-                      : item.personCity || "Localidade pendente"}{" "}
-                    · {getShortStatusLabel(item.status)}
-                  </p>
+                  <div className="mt-0.5 flex items-center gap-2">
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${progress.badgeClass}`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${progress.dotClass}`}
+                      />
+                      {progress.label}
+                    </span>
+                    <span className="truncate text-[11px] text-[#8696a0]">
+                      {item.selectedChurch
+                        ? item.selectedChurch.church
+                        : item.personCity || "Localidade pendente"}
+                    </span>
+                  </div>
                 </div>
               </button>
             );

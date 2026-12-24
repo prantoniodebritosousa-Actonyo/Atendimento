@@ -187,6 +187,142 @@ export interface Atendimento {
   organizedSummary: string;
   formattedWhatsappReport: string;
   reportCustom?: boolean;
+
+  // Arquivamento na nuvem (guardado fora da tela principal após finalizado)
+  archived?: boolean;
+  archivedAt?: string;
+}
+
+export type AtendimentoProgressKey =
+  | "nao_iniciado"
+  | "agendando"
+  | "agendado"
+  | "aguardando_pastor"
+  | "finalizado";
+
+export interface AtendimentoProgressInfo {
+  key: AtendimentoProgressKey;
+  label: string;
+  shortLabel: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+export const ATENDIMENTO_PROGRESS_STAGES: AtendimentoProgressInfo[] = [
+  {
+    key: "nao_iniciado",
+    label: "Não iniciado",
+    shortLabel: "Não iniciado",
+    badgeClass: "bg-slate-100 text-slate-700",
+    dotClass: "bg-slate-400",
+  },
+  {
+    key: "agendando",
+    label: "Agendando atendimento",
+    shortLabel: "Agendando",
+    badgeClass: "bg-blue-50 text-blue-700",
+    dotClass: "bg-blue-500",
+  },
+  {
+    key: "agendado",
+    label: "Atendimento agendado",
+    shortLabel: "Agendado",
+    badgeClass: "bg-violet-50 text-violet-700",
+    dotClass: "bg-violet-500",
+  },
+  {
+    key: "aguardando_pastor",
+    label: "Aguardando relato do pastor",
+    shortLabel: "Aguard. pastor",
+    badgeClass: "bg-amber-50 text-amber-800",
+    dotClass: "bg-amber-500",
+  },
+  {
+    key: "finalizado",
+    label: "Finalizado",
+    shortLabel: "Finalizado",
+    badgeClass: "bg-[#e7fce3] text-[#008069]",
+    dotClass: "bg-[#00a884]",
+  },
+];
+
+export function hasPastorReport(item: Atendimento): boolean {
+  if (
+    item.rawConversationText?.trim() ||
+    item.organizedSummary?.trim() ||
+    item.reportScreenshotDataUrl
+  ) {
+    return true;
+  }
+  const pastorInbound = (item.pastorThread ?? []).filter(
+    (m) => m.direction === "inbound"
+  );
+  if (pastorInbound.length === 0) return false;
+  return pastorInbound.some((m) => {
+    if (m.imageDataUrl) return true;
+    const t = (m.text ?? "").trim();
+    if (t.length >= 25) return true;
+    return /relat|atend|realiz|comparec|convers|ora[cç]|orientad|recebi|foto|conclu/i.test(
+      t
+    );
+  });
+}
+
+export function getAtendimentoProgress(
+  item: Atendimento
+): AtendimentoProgressInfo {
+  const byKey = (key: AtendimentoProgressKey): AtendimentoProgressInfo =>
+    ATENDIMENTO_PROGRESS_STAGES.find((s) => s.key === key)!;
+
+  // 1. Finalizado (manual "Concluído" OR pastor report arrived / Etapa 4 filled)
+  if (item.status === "Concluído" || hasPastorReport(item)) {
+    return byKey("finalizado");
+  }
+
+  const personThread = item.personThread ?? [];
+  const pastorThread = item.pastorThread ?? [];
+  const hasPastorOutbound =
+    pastorThread.some((m) => m.direction === "outbound") ||
+    Boolean(item.pastorMessageSentAt) ||
+    item.status === "Pastor Acionado";
+
+  // 2. Pastor já foi acionado e ainda não chegou o relato
+  if (hasPastorOutbound) {
+    return byKey("aguardando_pastor");
+  }
+
+  // 3. Atendimento agendado (endereço/horários enviados OU confirmação na conversa)
+  const sentAddressOrHours = personThread.some(
+    (m) =>
+      m.direction === "outbound" &&
+      /endere[cç]o completo|hor[aá]rios de atendimento|google maps|igreja indicada|procure o pastor/i.test(
+        m.text ?? ""
+      )
+  );
+  const personConfirmedSchedule = personThread.some(
+    (m) =>
+      m.direction === "inbound" &&
+      /\b(agendad|confirmad|combinad|vou [aà]s|vou ir|vou hoje|vou amanh|irei|chego [aà]s|estarei|pode ser [aà]s|\b\d{1,2}h|\b\d{1,2}:\d{2}|de manh[aã]|[aà] tarde|[aà] noite|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)\b/i.test(
+        m.text ?? ""
+      )
+  );
+  if (sentAddressOrHours || personConfirmedSchedule) {
+    return byKey("agendado");
+  }
+
+  // 4. Agendando atendimento (já começou conversa com a pessoa ou igreja já escolhida)
+  if (
+    personThread.length > 0 ||
+    Boolean(item.personMessageSentAt) ||
+    item.status === "Em Acolhimento" ||
+    item.status === "Igreja Definida" ||
+    Boolean(item.selectedChurch)
+  ) {
+    return byKey("agendando");
+  }
+
+  // 5. Ainda não iniciou conversa
+  return byKey("nao_iniciado");
 }
 
 export interface AppSettings {

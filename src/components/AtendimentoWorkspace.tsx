@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Camera,
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import {
   ATENDIMENTO_STATUSES,
+  getAtendimentoProgress,
   getStatusDisplayLabel,
   type Atendimento,
   type AtendimentoStatus,
@@ -86,6 +88,7 @@ interface AtendimentoWorkspaceProps {
   onUpdate: (updated: Atendimento) => void;
   onUpdateSenderConfig: (next: SenderConfig) => void;
   onDelete: (id: string) => void;
+  onArchive?: (id: string) => void;
   onCreateFresh: () => void;
   onOpenPrintModalForCurrent: () => void;
   onOpenSettings: (tab?: SettingsModalTab) => void;
@@ -140,6 +143,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   onUpdate,
   onUpdateSenderConfig,
   onDelete,
+  onArchive,
   onCreateFresh,
   onOpenPrintModalForCurrent,
   onOpenSettings,
@@ -734,6 +738,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   );
   const finalAttendancePhoto =
     pastorThreadPhoto || atendimento.reportScreenshotDataUrl || null;
+  const progress = getAtendimentoProgress(atendimento);
+  const canArchive = progress.key === "finalizado" && Boolean(onArchive);
 
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden bg-[#f0f2f5]">
@@ -761,12 +767,22 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </span>
                 )}
               </div>
-              <p className="truncate text-[11px] text-[#667781]">
-                {cityNeighborhoodDisplay || "Preencha os dados"}
-                {atendimento.selectedChurch
-                  ? ` · ${atendimento.selectedChurch.church}`
-                  : ""}
-              </p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${progress.badgeClass}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${progress.dotClass}`}
+                  />
+                  {progress.label}
+                </span>
+                <p className="truncate text-[11px] text-[#667781]">
+                  {cityNeighborhoodDisplay || "Preencha os dados"}
+                  {atendimento.selectedChurch
+                    ? ` · ${atendimento.selectedChurch.church}`
+                    : ""}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -858,6 +874,25 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             );
           })}
         </nav>
+
+        {canArchive && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#00a884]/30 bg-[#e7fce3]/80 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#008069]" />
+              <p className="truncate text-[11px] font-medium text-[#111b21] sm:text-xs">
+                Atendimento finalizado · guarde na nuvem para limpar a tela.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onArchive?.(atendimento.id)}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#016a57] whitespace-nowrap"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Guardar atendimento
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Step Content — full-viewport flex layout so primary buttons never hide off-screen */}
@@ -2211,19 +2246,32 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     Enviar WhatsApp
                   </a>
 
-                  <button
-                    type="button"
-                    title="Concluir e novo atendimento"
-                    onClick={() => {
-                      applySyncedUpdates({ status: "Concluído" });
-                      window.setTimeout(() => onCreateFresh(), 0);
-                    }}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span className="hidden sm:inline">Concluir e Novo</span>
-                    <span className="sm:hidden">Concluir</span>
-                  </button>
+                  {canArchive ? (
+                    <button
+                      type="button"
+                      title="Guardar atendimento na nuvem e retirar da tela"
+                      onClick={() => onArchive?.(atendimento.id)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
+                    >
+                      <Archive className="h-4 w-4" />
+                      <span className="hidden sm:inline">Guardar atendimento</span>
+                      <span className="sm:hidden">Guardar</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      title="Concluir e novo atendimento"
+                      onClick={() => {
+                        applySyncedUpdates({ status: "Concluído" });
+                        window.setTimeout(() => onCreateFresh(), 0);
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span className="hidden sm:inline">Concluir e Novo</span>
+                      <span className="sm:hidden">Concluir</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

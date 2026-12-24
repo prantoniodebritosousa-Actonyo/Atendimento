@@ -25,16 +25,18 @@ import {
   BLOCO_BAURU_DIRECTORY,
   BLOCO_BAURU_DIRECTORY_LABEL,
 } from "./data/blocoBauruDirectory";
-import type {
-  AppSettings,
-  Atendimento,
-  AtendimentoStatus,
-  BackupPayload,
-  ChurchDirectoryEntry,
-  ConversationMessage,
-  SenderConfig,
-  WhatsAppCloudStatus,
-  WhatsAppStatusEvent,
+import {
+  hasPastorReport,
+  type AppSettings,
+  type Atendimento,
+  type AtendimentoProgressKey,
+  type AtendimentoStatus,
+  type BackupPayload,
+  type ChurchDirectoryEntry,
+  type ConversationMessage,
+  type SenderConfig,
+  type WhatsAppCloudStatus,
+  type WhatsAppStatusEvent,
 } from "./types";
 import { safeFetchJson } from "./utils/api";
 import {
@@ -63,6 +65,7 @@ import {
   deleteCloudAtendimento,
   isAtendimentoSyncedInCloud,
   isOlderThanRetention,
+  loadCloudAtendimentoMessages,
   loadCloudAtendimentos,
   mergeLocalAndCloudAtendimentos,
   resetCloudSyncCache,
@@ -78,6 +81,7 @@ import {
   extractPastorReportFromThread,
   formatPhoneDisplay,
   formatPhoneMask,
+  formatThreadTranscript,
   getLatestPastorPhoto,
   mergeConversationThreads,
   phonesMatch,
@@ -210,9 +214,9 @@ export default function App() {
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<AtendimentoStatus | "Todos">(
-    "Todos"
-  );
+  const [statusFilter, setStatusFilter] = useState<
+    AtendimentoProgressKey | "Todos"
+  >("Todos");
 
   // Screenshot OCR modal state
   const [isScreenshotModalOpen, setIsScreenshotModalOpen] = useState(false);
@@ -370,7 +374,10 @@ export default function App() {
       );
       atendimentosRef.current = merged;
       setAtendimentos(merged);
-      setSelectedId((prev) => prev ?? merged[0]?.id ?? null);
+      setSelectedId((prev) => {
+        if (prev && merged.some((a) => a.id === prev && !a.archived)) return prev;
+        return merged.find((a) => !a.archived)?.id ?? null;
+      });
       if (merged.length > 0) {
         await saveAtendimentosBatch(merged);
       }
@@ -558,12 +565,16 @@ export default function App() {
                 pendingSyncRecordsRef.current.delete(rid);
                 void deleteAtendimento(rid);
               }
-              setSelectedId((prev) =>
-                prev && removedSet.has(sanitizeFirestoreId(prev))
-                  ? (nextList[0]?.id ?? null)
-                  : prev
-              );
             }
+            const nextActive = nextList.filter((a) => !a.archived);
+            setSelectedId((prev) => {
+              if (!prev) return prev;
+              const match = nextList.find((a) => a.id === prev);
+              if (!match || match.archived) {
+                return nextActive[0]?.id ?? null;
+              }
+              return prev;
+            });
             if (changedToSave.length > 0) {
               void saveAtendimentosBatch(changedToSave);
             }
@@ -850,16 +861,24 @@ export default function App() {
                 viewNow?.atendimentoId === updatedItem.id &&
                 viewNow.step === 3 &&
                 (isDesktopNow || viewNow.mobileChannel === "pastor");
-              updatedItem = {
+              const nextPastorThread = mergeConversationThreads(currentThread, [msg]);
+              const candidate: Atendimento = {
                 ...updatedItem,
                 updatedAt: new Date().toISOString(),
-                pastorThread: mergeConversationThreads(currentThread, [msg]),
+                pastorThread: nextPastorThread,
                 unreadPastorCount: isViewingPastorChannel
                   ? 0
                   : isNewMsg
                     ? (updatedItem.unreadPastorCount ?? 0) + 1
                     : (updatedItem.unreadPastorCount ?? 0),
               };
+              if (
+                candidate.status !== "Concluído" &&
+                hasPastorReport(candidate)
+              ) {
+                candidate.status = "Concluído";
+              }
+              updatedItem = candidate;
               itemChanged = true;
 
               if (
@@ -1031,8 +1050,9 @@ export default function App() {
       setAtendimentos(syncedAtendimentos);
       setDirectory(loadedDir);
       setSettings(data.settings);
-      if (syncedAtendimentos.length > 0) {
-        setSelectedId(syncedAtendimentos[0].id);
+      const firstActive = syncedAtendimentos.find((a) => !a.archived);
+      if (firstActive) {
+        setSelectedId(firstActive.id);
       }
       setIsLoaded(true);
 
@@ -1465,9 +1485,26 @@ export default function App() {
     [atendimentos, buildFreshAtendimento, scheduleCloudSync, selectedId]
   );
 
+  const activeAtendimentos = useMemo(
+    () => atendimentos.filter((item) => !item.archived),
+    [atendimentos]
+  );
+
+  const archivedAtendimentos = useMemo(
+    () =>
+      atendimentos
+        .filter((item) => Boolean(item.archived))
+        .sort(
+          (a, b) =>
+            (new Date(b.archivedAt || b.updatedAt || b.createdAt).getTime() || 0) -
+            (new Date(a.archivedAt || a.updatedAt || a.createdAt).getTime() || 0)
+        ),
+    [atendimentos]
+  );
+
   // Global Ctrl+V listener (when modals are closed AND not on Etapa 4 which has its own paste handler)
   const selectedAtendimento =
-    atendimentos.find((item) => item.id === selectedId) ?? null;
+    activeAtendimentos.find((item) => item.id === selectedId) ?? null;
 
   useEffect(() => {
     const handleGlobalPaste = async (e: ClipboardEvent) => {
@@ -1562,7 +1599,8 @@ export default function App() {
     atendimentosRef.current = nextAfterDelete;
     setAtendimentos(nextAfterDelete);
     if (selectedId === id) {
-      setSelectedId(nextAfterDelete[0]?.id ?? null);
+      const nextActive = nextAfterDelete.filter((item) => !item.archived);
+      setSelectedId(nextActive[0]?.id ?? null);
       setMobileShowDetail(false);
     }
     await deleteAtendimento(id);
@@ -1574,6 +1612,187 @@ export default function App() {
       }
     }
   };
+
+  const handleArchiveAtendimento = useCallback(
+    async (id: string) => {
+      const target = atendimentosRef.current.find((item) => item.id === id);
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const archivedRecord: Atendimento = {
+        ...target,
+        status: "Concluído",
+        archived: true,
+        archivedAt: nowIso,
+        updatedAt: nowIso,
+        unreadPersonCount: 0,
+        unreadPastorCount: 0,
+      };
+      const nextList = atendimentosRef.current.map((item) =>
+        item.id === id ? archivedRecord : item
+      );
+      atendimentosRef.current = nextList;
+      setAtendimentos(nextList);
+
+      if (selectedIdRef.current === id) {
+        const nextActive = nextList.filter((item) => !item.archived);
+        setSelectedId(nextActive[0]?.id ?? null);
+        setMobileShowDetail(false);
+      }
+
+      await saveAtendimento(archivedRecord);
+      scheduleCloudSync(archivedRecord, 0);
+    },
+    [scheduleCloudSync]
+  );
+
+  const handleRestoreArchivedAtendimento = useCallback(
+    async (id: string) => {
+      const target = atendimentosRef.current.find((item) => item.id === id);
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const restoredRecord: Atendimento = {
+        ...target,
+        archived: false,
+        archivedAt: undefined,
+        updatedAt: nowIso,
+      };
+      const nextList = atendimentosRef.current.map((item) =>
+        item.id === id ? restoredRecord : item
+      );
+      atendimentosRef.current = nextList;
+      setAtendimentos(nextList);
+      setSelectedId(restoredRecord.id);
+      await saveAtendimento(restoredRecord);
+      scheduleCloudSync(restoredRecord, 0);
+    },
+    [scheduleCloudSync]
+  );
+
+  const hydrateRecordWithCloudMessages = useCallback(
+    async (item: Atendimento): Promise<Atendimento> => {
+      const uid = cloudUserRef.current?.uid;
+      if (!uid) return item;
+      try {
+        const cloudThreads = await loadCloudAtendimentoMessages(uid, item.id);
+        return {
+          ...item,
+          personThread: mergeConversationThreads(
+            item.personThread,
+            cloudThreads.personThread
+          ),
+          pastorThread: mergeConversationThreads(
+            item.pastorThread,
+            cloudThreads.pastorThread
+          ),
+        };
+      } catch (err) {
+        console.warn("Could not hydrate archived messages from cloud:", err);
+        return item;
+      }
+    },
+    []
+  );
+
+  const triggerBlobDownload = (content: string, mime: string, filename: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const safeFileSlug = (name: string) =>
+    (name || "atendimento")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "atendimento";
+
+  const handleDownloadArchivedJson = useCallback(
+    async (item: Atendimento) => {
+      const hydrated = await hydrateRecordWithCloudMessages(item);
+      const dateStr = (hydrated.archivedAt || hydrated.createdAt || new Date().toISOString()).slice(0, 10);
+      triggerBlobDownload(
+        JSON.stringify(
+          {
+            exportedAt: new Date().toISOString(),
+            atendimento: hydrated,
+          },
+          null,
+          2
+        ),
+        "application/json",
+        `atendimento-${safeFileSlug(hydrated.personName)}-${dateStr}.json`
+      );
+    },
+    [hydrateRecordWithCloudMessages]
+  );
+
+  const handleDownloadArchivedTxt = useCallback(
+    async (item: Atendimento) => {
+      const hydrated = await hydrateRecordWithCloudMessages(item);
+      const dateStr = (hydrated.archivedAt || hydrated.createdAt || new Date().toISOString()).slice(0, 10);
+      const pastorName =
+        hydrated.selectedPastorOverride?.name ||
+        hydrated.selectedChurch?.pastorName ||
+        "Pastor";
+      const transcript = formatThreadTranscript({
+        personThread: hydrated.personThread,
+        pastorThread: hydrated.pastorThread,
+        personName: hydrated.personName,
+        pastorName,
+      });
+      const lines = [
+        "=== ATENDIMENTO · BLOCO BAURU ===",
+        `Nome: ${hydrated.personName || "—"}`,
+        `WhatsApp: ${hydrated.personPhone || "—"}`,
+        `Cidade/Bairro: ${[hydrated.personCity, hydrated.personNeighborhood].filter(Boolean).join(" · ") || hydrated.personLocationQuery || "—"}`,
+        `Igreja: ${hydrated.selectedChurch?.church || "—"}`,
+        `Pastor: ${pastorName}`,
+        `Criado em: ${new Date(hydrated.createdAt).toLocaleString("pt-BR")}`,
+        `Guardado em: ${new Date(hydrated.archivedAt || hydrated.updatedAt).toLocaleString("pt-BR")}`,
+        "",
+        "--- RELATO FINAL ---",
+        hydrated.formattedWhatsappReport || hydrated.organizedSummary || hydrated.initialSummary || "—",
+        "",
+        "--- HISTÓRICO DE CONVERSAS ---",
+        transcript || "(Sem mensagens registradas)",
+      ];
+      triggerBlobDownload(
+        lines.join("\n"),
+        "text/plain;charset=utf-8",
+        `relato-${safeFileSlug(hydrated.personName)}-${dateStr}.txt`
+      );
+    },
+    [hydrateRecordWithCloudMessages]
+  );
+
+  const handleDownloadAllArchived = useCallback(async () => {
+    const items = atendimentosRef.current.filter((a) => Boolean(a.archived));
+    const hydratedAll: Atendimento[] = [];
+    for (const item of items) {
+      hydratedAll.push(await hydrateRecordWithCloudMessages(item));
+    }
+    triggerBlobDownload(
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          total: hydratedAll.length,
+          atendimentos: hydratedAll,
+        },
+        null,
+        2
+      ),
+      "application/json",
+      `atendimentos-guardados-${new Date().toISOString().slice(0, 10)}.json`
+    );
+  }, [hydrateRecordWithCloudMessages]);
 
   const handleCloudSignIn = async () => {
     setCloudSyncError(null);
@@ -1860,7 +2079,7 @@ export default function App() {
     setAtendimentos(restored.atendimentos);
     setDirectory(restored.directory);
     setSettings(restored.settings);
-    setSelectedId(restored.atendimentos[0]?.id ?? null);
+    setSelectedId(restored.atendimentos.find((a) => !a.archived)?.id ?? null);
   };
 
   const openSettings = (tab: SettingsModalTab = "whatsapp") => {
@@ -1880,7 +2099,7 @@ export default function App() {
     : `${sender.channelName.trim() || "Plantão Bloco Bauru"} · ${appModeTag}`;
 
   const isMobileDetailOpen = Boolean(mobileShowDetail && selectedAtendimento);
-  const totalUnreadGlobal = atendimentos.reduce(
+  const totalUnreadGlobal = activeAtendimentos.reduce(
     (sum, item) =>
       sum + (item.unreadPersonCount ?? 0) + (item.unreadPastorCount ?? 0),
     0
@@ -2215,7 +2434,7 @@ export default function App() {
             } h-full shrink-0`}
           >
             <AtendimentoList
-              atendimentos={atendimentos}
+              atendimentos={activeAtendimentos}
               selectedId={selectedId}
               onSelect={(id) => {
                 setSelectedId(id);
@@ -2257,6 +2476,7 @@ export default function App() {
                 onUpdate={handleUpdateAtendimento}
                 onUpdateSenderConfig={handleUpdateSenderConfig}
                 onDelete={handleDeleteAtendimento}
+                onArchive={handleArchiveAtendimento}
                 onCreateFresh={handleCreateFreshAtendimento}
                 onOpenPrintModalForCurrent={() => {
                   setOcrError(null);
@@ -2476,6 +2696,11 @@ export default function App() {
         onCloudSignOut={handleCloudSignOut}
         onCloudSyncNow={handleCloudSyncNow}
         onPruneOlderThan90Days={handlePruneOlderThan90Days}
+        archivedAtendimentos={archivedAtendimentos}
+        onRestoreArchived={handleRestoreArchivedAtendimento}
+        onDownloadArchivedJson={handleDownloadArchivedJson}
+        onDownloadArchivedTxt={handleDownloadArchivedTxt}
+        onDownloadAllArchived={handleDownloadAllArchived}
         notificationPrefs={notificationPrefs}
         notificationPermission={notificationPermission}
         onUpdateNotificationPrefs={handleUpdateNotificationPrefs}

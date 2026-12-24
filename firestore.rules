@@ -66,6 +66,10 @@ service cloud.firestore {
       return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
     }
 
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
     function isValidAtendimento(data, userId) {
       return data.keys().hasAll([
           'ownerId',
@@ -116,6 +120,8 @@ service cloud.firestore {
           'unreadPersonCount',
           'unreadPastorCount',
           'retentionDays',
+          'archived',
+          'archivedAt',
           'createdAt',
           'updatedAt'
         ])
@@ -147,6 +153,8 @@ service cloud.firestore {
         && data.unreadPersonCount is int && data.unreadPersonCount >= 0 && data.unreadPersonCount <= 100000
         && data.unreadPastorCount is int && data.unreadPastorCount >= 0 && data.unreadPastorCount <= 100000
         && data.retentionDays is int && data.retentionDays >= 365 && data.retentionDays <= 3650
+        && isOptionalBool(data, 'archived')
+        && isOptionalString(data, 'archivedAt', 40)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -252,6 +260,8 @@ service cloud.firestore {
             'unreadPersonCount',
             'unreadPastorCount',
             'retentionDays',
+            'archived',
+            'archivedAt',
             'updatedAt'
           ])
         );
