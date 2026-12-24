@@ -331,9 +331,23 @@ export default function App() {
       setCloudSyncEpoch((n) => n + 1);
     } catch (err) {
       console.warn("Full cloud sync error:", err);
-      setCloudSyncError(
-        "Falha ao carregar ou enviar o histórico na nuvem. Tente novamente."
-      );
+      const raw = err instanceof Error ? err.message : String(err);
+      let friendly =
+        "Falha ao carregar ou enviar o histórico na nuvem. Tente novamente.";
+      if (/quota exceeded|resource-exhausted/i.test(raw)) {
+        friendly =
+          "Limite diário gratuito do banco na nuvem atingido. Os dados seguem salvos no aparelho e a cota reinicia amanhã.";
+      } else if (/offline|unavailable|network/i.test(raw)) {
+        friendly =
+          "Sem conexão com a nuvem no momento. Verifique sua internet e tente novamente.";
+      } else if (/permission|insufficient/i.test(raw)) {
+        friendly =
+          "Sem permissão para acessar ou enviar este registro na nuvem. Saia e entre novamente com sua conta Google.";
+      } else if (/unauthenticated/i.test(raw)) {
+        friendly =
+          "Sua sessão expirou. Saia e entre novamente com sua conta Google.";
+      }
+      setCloudSyncError(friendly);
     } finally {
       setIsSyncingCloud(false);
     }
@@ -1453,11 +1467,37 @@ export default function App() {
       await performFullCloudSync(cred.user);
     } catch (err) {
       setIsSyncingCloud(false);
-      setCloudSyncError(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível entrar com o Google."
-      );
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+      const rawMessage = err instanceof Error ? err.message : "";
+      if (
+        code === "auth/unauthorized-domain" ||
+        rawMessage.includes("auth/unauthorized-domain")
+      ) {
+        const host =
+          typeof window !== "undefined" ? window.location.hostname : "seu domínio";
+        setCloudSyncError(
+          `O endereço "${host}" ainda não está autorizado no Firebase. No Console do Firebase (projeto mindful-analyzer-tg33w), vá em Authentication → Settings → Authorized domains e adicione "${host}".`
+        );
+      } else if (
+        code === "auth/popup-blocked" ||
+        rawMessage.includes("auth/popup-blocked")
+      ) {
+        setCloudSyncError(
+          "O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente."
+        );
+      } else if (
+        code === "auth/popup-closed-by-user" ||
+        rawMessage.includes("auth/popup-closed-by-user")
+      ) {
+        setCloudSyncError("Login cancelado antes de concluir.");
+      } else {
+        setCloudSyncError(
+          rawMessage || "Não foi possível entrar com o Google."
+        );
+      }
     }
   };
 

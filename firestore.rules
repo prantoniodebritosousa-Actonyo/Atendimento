@@ -208,7 +208,7 @@ service cloud.firestore {
     }
 
     match /users/{userId}/atendimentos/{atendimentoId} {
-      allow get: if isOwner(userId) && isValidId(atendimentoId) && existing().ownerId == request.auth.uid;
+      allow get: if isOwner(userId) && isValidId(atendimentoId) && (resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
 
@@ -262,7 +262,7 @@ service cloud.firestore {
         allow get: if isOwner(userId)
           && isValidId(atendimentoId)
           && isValidId(messageId)
-          && existing().ownerId == request.auth.uid
+          && (resource == null || existing().ownerId == request.auth.uid)
           && parentAtendimentoOwned(userId, atendimentoId);
 
         allow list: if isOwner(userId)
