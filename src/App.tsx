@@ -27,6 +27,7 @@ import {
   type AtendimentoStatus,
   type BackupPayload,
   type ChurchDirectoryEntry,
+  type ConversationChannel,
   type ConversationMessage,
   type SenderConfig,
 } from "./types";
@@ -55,6 +56,7 @@ import { auth, signInWithGoogleCloud, signOutCloud } from "./firebase";
 import {
   CONVERSATION_RETENTION_DAYS,
   deleteCloudAtendimento,
+  deleteCloudMessage,
   isAtendimentoSyncedInCloud,
   isOlderThanRetention,
   loadCloudAtendimentoMessages,
@@ -75,6 +77,7 @@ import {
   formatPhoneMask,
   formatThreadTranscript,
   getLatestPastorPhoto,
+  isLegacyCarinaWelcome,
   mergeConversationThreads,
 } from "./utils/whatsapp";
 
@@ -109,13 +112,16 @@ function syncNonCustomMessages(
     item.selectedChurch?.city ||
     "";
 
-  const nextPersonMessage = item.personMessageCustom
-    ? item.personMessage
-    : buildPersonWelcomeMessage({
-        personName: item.personName,
-        church: item.selectedChurch,
-        senderConfig,
-      });
+  const hasLegacyWelcomeDraft =
+    item.personMessageCustom && isLegacyCarinaWelcome(item.personMessage);
+  const nextPersonMessage =
+    item.personMessageCustom && !hasLegacyWelcomeDraft
+      ? item.personMessage
+      : buildPersonWelcomeMessage({
+          personName: item.personName,
+          church: item.selectedChurch,
+          senderConfig,
+        });
 
   const nextPastorMessage = item.pastorMessageCustom
     ? item.pastorMessage
@@ -162,6 +168,7 @@ function syncNonCustomMessages(
   return {
     ...item,
     personMessage: nextPersonMessage,
+    ...(hasLegacyWelcomeDraft ? { personMessageCustom: false } : {}),
     pastorMessage: nextPastorMessage,
     formattedWhatsappReport: nextReport,
   };
@@ -222,6 +229,7 @@ export default function App() {
   atendimentosRef.current = atendimentos;
   const syncTimersRef = useRef<Map<string, number>>(new Map());
   const pendingSyncRecordsRef = useRef<Map<string, Atendimento>>(new Map());
+  const deletedMessageKeysRef = useRef<Set<string>>(new Set());
   const lastFullCloudSyncRef = useRef(0);
   const initialCloudMergeDoneRef = useRef<string | null>(null);
 
@@ -540,14 +548,22 @@ export default function App() {
         const target = currentList.find((item) => item.id === targetId);
         if (!target) return;
 
+        const isNotDeleted = (m: ConversationMessage) => {
+          const keys = deletedMessageKeysRef.current;
+          if (keys.size === 0) return true;
+          if (keys.has(`${targetId}:${m.id}`)) return false;
+          if (m.wamid && keys.has(`${targetId}:${m.wamid}`)) return false;
+          return true;
+        };
+
         const mergedPerson = mergeConversationThreads(
           target.personThread,
           personMessages
-        );
+        ).filter(isNotDeleted);
         const mergedPastor = mergeConversationThreads(
           target.pastorThread,
           pastorMessages
-        );
+        ).filter(isNotDeleted);
 
         const threadSignature = (list?: ConversationMessage[]) =>
           (list ?? [])
@@ -953,19 +969,27 @@ export default function App() {
     async (updated: Atendimento) => {
       const currentList = atendimentosRef.current;
       let safeRecord = updated;
+      const isNotDeleted = (m: ConversationMessage) => {
+        const keys = deletedMessageKeysRef.current;
+        if (keys.size === 0) return true;
+        if (keys.has(`${updated.id}:${m.id}`)) return false;
+        if (m.wamid && keys.has(`${updated.id}:${m.wamid}`)) return false;
+        return true;
+      };
       const nextList = currentList.map((item) => {
         if (item.id !== updated.id) return item;
-        // Merge threads so concurrent webhook replies/statuses are never overwritten by stale edits
+        // Merge threads so concurrent webhook replies/statuses are never overwritten by stale edits,
+        // while honoring explicitly deleted message IDs.
         safeRecord = {
           ...updated,
           personThread: mergeConversationThreads(
             item.personThread,
             updated.personThread
-          ),
+          ).filter(isNotDeleted),
           pastorThread: mergeConversationThreads(
             item.pastorThread,
             updated.pastorThread
-          ),
+          ).filter(isNotDeleted),
         };
         return safeRecord;
       });
@@ -973,6 +997,83 @@ export default function App() {
       setAtendimentos(nextList);
       await saveAtendimento(safeRecord);
       scheduleCloudSync(safeRecord, 600);
+    },
+    [scheduleCloudSync]
+  );
+
+  const handleDeleteAtendimentoMessage = useCallback(
+    async (
+      atendimentoId: string,
+      channel: ConversationChannel,
+      messageId: string
+    ) => {
+      const currentList = atendimentosRef.current;
+      const target = currentList.find((item) => item.id === atendimentoId);
+      if (!target) return;
+
+      const sourceThread =
+        channel === "person"
+          ? target.personThread ?? []
+          : target.pastorThread ?? [];
+      const targetMsg = sourceThread.find((m) => m.id === messageId);
+      if (!targetMsg) return;
+
+      deletedMessageKeysRef.current.add(`${atendimentoId}:${targetMsg.id}`);
+      if (targetMsg.wamid) {
+        deletedMessageKeysRef.current.add(
+          `${atendimentoId}:${targetMsg.wamid}`
+        );
+      }
+
+      const nextThread = sourceThread.filter((m) => m.id !== messageId);
+      const latestOutbound = [...nextThread]
+        .reverse()
+        .find((m) => m.direction === "outbound");
+
+      const updatedBase: Atendimento =
+        channel === "person"
+          ? {
+              ...target,
+              personThread: nextThread,
+              personMessageSentAt: latestOutbound?.timestamp,
+              updatedAt: new Date().toISOString(),
+            }
+          : {
+              ...target,
+              pastorThread: nextThread,
+              pastorMessageSentAt: latestOutbound?.timestamp,
+              reportCustom: false,
+              updatedAt: new Date().toISOString(),
+            };
+
+      const updated = syncNonCustomMessages(
+        updatedBase,
+        settingsRef.current.senderConfig,
+        directoryRef.current
+      );
+
+      const nextList = currentList.map((item) =>
+        item.id === atendimentoId ? updated : item
+      );
+      atendimentosRef.current = nextList;
+      setAtendimentos(nextList);
+
+      if (pendingSyncRecordsRef.current.has(atendimentoId)) {
+        pendingSyncRecordsRef.current.set(atendimentoId, updated);
+      }
+
+      await saveAtendimento(updated);
+
+      const uid = cloudUserRef.current?.uid;
+      if (uid && isAtendimentoSyncedInCloud(atendimentoId)) {
+        try {
+          const ids = [targetMsg.wamid ?? "", targetMsg.id].filter(Boolean);
+          await deleteCloudMessage(uid, atendimentoId, ids);
+        } catch (err) {
+          console.warn("Failed deleting cloud message:", err);
+        }
+      }
+      scheduleCloudSync(updated, 400);
     },
     [scheduleCloudSync]
   );
@@ -1640,6 +1741,7 @@ export default function App() {
                 directory={directory}
                 senderConfig={settings.senderConfig}
                 onUpdate={handleUpdateAtendimento}
+                onDeleteMessage={handleDeleteAtendimentoMessage}
                 onUpdateSenderConfig={handleUpdateSenderConfig}
                 onDelete={handleDeleteAtendimento}
                 onArchive={handleArchiveAtendimento}

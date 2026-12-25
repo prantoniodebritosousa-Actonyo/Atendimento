@@ -85,6 +85,11 @@ interface AtendimentoWorkspaceProps {
   directory: ChurchDirectoryEntry[];
   senderConfig: SenderConfig;
   onUpdate: (updated: Atendimento) => void;
+  onDeleteMessage?: (
+    atendimentoId: string,
+    channel: ConversationChannel,
+    messageId: string
+  ) => void;
   onUpdateSenderConfig: (next: SenderConfig) => void;
   onDelete: (id: string) => void;
   onArchive?: (id: string) => void;
@@ -138,6 +143,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   directory,
   senderConfig,
   onUpdate,
+  onDeleteMessage,
   onUpdateSenderConfig,
   onDelete,
   onArchive,
@@ -813,10 +819,19 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
       const latestOutbound = [...nextThread]
         .reverse()
         .find((m) => m.direction === "outbound");
-      applySyncedUpdates({
+      atendimentoRef.current = {
+        ...latest,
         personThread: nextThread,
         personMessageSentAt: latestOutbound?.timestamp,
-      });
+      };
+      if (onDeleteMessage) {
+        onDeleteMessage(latest.id, "person", messageId);
+      } else {
+        applySyncedUpdates({
+          personThread: nextThread,
+          personMessageSentAt: latestOutbound?.timestamp,
+        });
+      }
     } else {
       const nextThread = (latest.pastorThread ?? []).filter(
         (m) => m.id !== messageId
@@ -824,11 +839,21 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
       const latestOutbound = [...nextThread]
         .reverse()
         .find((m) => m.direction === "outbound");
-      applySyncedUpdates({
+      atendimentoRef.current = {
+        ...latest,
         pastorThread: nextThread,
         pastorMessageSentAt: latestOutbound?.timestamp,
         reportCustom: false,
-      });
+      };
+      if (onDeleteMessage) {
+        onDeleteMessage(latest.id, "pastor", messageId);
+      } else {
+        applySyncedUpdates({
+          pastorThread: nextThread,
+          pastorMessageSentAt: latestOutbound?.timestamp,
+          reportCustom: false,
+        });
+      }
     }
   };
 

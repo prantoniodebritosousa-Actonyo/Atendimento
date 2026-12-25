@@ -26,9 +26,7 @@ Já localizamos a Igreja Universal mais próxima de você!
 
 Qual horário fica melhor para você ir até lá hoje?`;
 
-export const DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE = `Olá, {nome}! Tudo bem?
-
-Conseguiu verificar qual horário fica melhor para comparecer ao atendimento presencial na {igreja} ({endereco})?
+export const DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE = `Conseguiu verificar qual horário fica melhor para comparecer ao atendimento presencial na {igreja} ({endereco})?
 O pastor já está avisado para recebê-lo(a).`;
 
 export const DEFAULT_PASTOR_REFERRAL_TEMPLATE = `Olá, Pastor {pastor}, tudo bem com o senhor?
@@ -179,9 +177,6 @@ export function buildEncaminhamentoPastorTemplate(params: {
   };
 }
 
-const LEGACY_PERSON_WELCOME_NORM =
-  "ola nome tudo bem eu me chamo carina e sou uma das voluntarias que prestam atendimento as pessoas que desejam apoio emocional no estado de sao paulo voce entrou em contato conosco por meio de uma das nossas postagens no instagram ou facebook correto";
-
 const LEGACY_PASTOR_FOLLOWUP_NORM =
   "ola pastor a paz passando para confirmar se o senhor ja conseguiu falar ou atender nome igreja assim que o atendimento for realizado por favor nos envie aqui a foto e um breve relato para registrarmos no sistema obrigada";
 
@@ -195,11 +190,42 @@ function normalizeTemplateForMatch(text: string): string {
     .trim();
 }
 
+export function isLegacyCarinaWelcome(text: string): boolean {
+  const norm = normalizeTemplateForMatch(text);
+  if (!norm) return false;
+  if (norm === normalizeTemplateForMatch(DEFAULT_PERSON_WELCOME_TEMPLATE)) {
+    return false;
+  }
+  return (
+    norm.includes("me chamo carina") &&
+    (norm.includes("prestam atendimento") ||
+      norm.includes("por meio de uma das nossas postagens") ||
+      norm.includes("instagram ou facebook") ||
+      norm.includes("as pessoas que desejam apoio emocional"))
+  );
+}
+
 function stripPastorAPazGreeting(text: string): string {
   return text
     .replace(/,\s*a\s+paz\s*[!.,;]*/gi, ", tudo bem?")
     .replace(/\ba\s+paz\s*[!.,;]*\s*/gi, "")
     .replace(/,\s*,/g, ",")
+    .trim();
+}
+
+function stripArrivalLine(text: string): string {
+  return text
+    .replace(
+      /\s*Ao chegar à igreja,?\s*procure o pastor ou um obreiro de plantão para ser acolhido\(a\) com calma\.?\s*/gi,
+      "\n\n"
+    )
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function stripConfirmTimeGreeting(text: string): string {
+  return text
+    .replace(/^\s*Ol[áa],?\s*(?:\{nome\}[!,.\s]*)?[Tt]udo bem\??\s*/i, "")
     .trim();
 }
 
@@ -211,10 +237,28 @@ export function resolveEffectiveTemplates(
   const rawWelcome =
     typeof custom?.personWelcome === "string" ? custom.personWelcome.trim() : "";
   const personWelcome =
-    rawWelcome &&
-    normalizeTemplateForMatch(rawWelcome) !== LEGACY_PERSON_WELCOME_NORM
+    rawWelcome && !isLegacyCarinaWelcome(rawWelcome)
       ? custom!.personWelcome!
       : DEFAULT_PERSON_WELCOME_TEMPLATE;
+
+  const rawChurchAddress =
+    typeof custom?.personChurchAddress === "string"
+      ? custom.personChurchAddress.trim()
+      : "";
+  const personChurchAddress = rawChurchAddress
+    ? stripArrivalLine(custom!.personChurchAddress!)
+    : DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE;
+
+  const rawConfirmTime =
+    typeof custom?.personConfirmTime === "string"
+      ? custom.personConfirmTime.trim()
+      : "";
+  const cleanedConfirmTime = rawConfirmTime
+    ? stripConfirmTimeGreeting(custom!.personConfirmTime!)
+    : "";
+  const personConfirmTime = cleanedConfirmTime
+    ? cleanedConfirmTime
+    : DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE;
 
   const rawPastorReferral =
     typeof custom?.pastorReferral === "string"
@@ -236,16 +280,8 @@ export function resolveEffectiveTemplates(
 
   return {
     personWelcome,
-    personChurchAddress:
-      typeof custom?.personChurchAddress === "string" &&
-      custom.personChurchAddress.trim()
-        ? custom.personChurchAddress
-        : DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
-    personConfirmTime:
-      typeof custom?.personConfirmTime === "string" &&
-      custom.personConfirmTime.trim()
-        ? custom.personConfirmTime
-        : DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
+    personChurchAddress,
+    personConfirmTime,
     pastorReferral,
     pastorFollowUpPhoto,
   };
@@ -595,8 +631,7 @@ function formatChurchAttendanceHoursBlock(
       `• *Segunda a sábado:*\n` +
       `  Manhã: *9h e 11h*\n` +
       `  Tarde: *14h, 16h30 e 17h*\n` +
-      `• *Domingo:* das *14h às 17h*\n\n` +
-      `Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a) com calma.`
+      `• *Domingo:* das *14h às 17h*`
     );
   }
 
@@ -604,8 +639,7 @@ function formatChurchAttendanceHoursBlock(
     `⏰ *Horários de Atendimento:*\n` +
     `Temos atendimento disponível nos seguintes horários:\n` +
     `• *Manhã:* *9h, 10h e 11h*\n` +
-    `• *Tarde:* *14h, 16h30, 17h e 18h*\n\n` +
-    `Ao chegar à igreja, procure o pastor ou um obreiro de plantão para ser acolhido(a) com calma.`
+    `• *Tarde:* *14h, 16h30, 17h e 18h*`
   );
 }
 

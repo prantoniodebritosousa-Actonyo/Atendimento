@@ -651,6 +651,46 @@ export async function deleteCloudAtendimento(
   }
 }
 
+export async function deleteCloudMessage(
+  userId: string,
+  atendimentoId: string,
+  candidateIds: string[]
+): Promise<void> {
+  const safeAtendId = sanitizeFirestoreId(atendimentoId);
+  const uniqueMsgIds = Array.from(
+    new Set(
+      candidateIds
+        .map((id) => (id ?? "").trim())
+        .filter(Boolean)
+        .map((id) => sanitizeFirestoreId(id))
+    )
+  );
+  if (uniqueMsgIds.length === 0) return;
+
+  for (const safeMsgId of uniqueMsgIds) {
+    const cacheKey = `${safeAtendId}/${safeMsgId}`;
+    syncedMessageState.delete(cacheKey);
+    const msgPath = `users/${userId}/atendimentos/${safeAtendId}/messages/${safeMsgId}`;
+    try {
+      await deleteDoc(
+        doc(
+          db,
+          "users",
+          userId,
+          "atendimentos",
+          safeAtendId,
+          "messages",
+          safeMsgId
+        )
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? "";
+      if (code === "not-found") continue;
+      handleFirestoreError(err, OperationType.DELETE, msgPath);
+    }
+  }
+}
+
 function normalizeKey(value?: string): string {
   return (value ?? "")
     .normalize("NFD")
