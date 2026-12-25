@@ -27,6 +27,7 @@ import type {
 import { safeFetchJson } from "../utils/api";
 import {
   formatPhoneWithCountryCode,
+  getWhatsAppLinkTarget,
   type WhatsAppLinkInfo,
 } from "../utils/whatsapp";
 import { resizeImageFileToDataUrl } from "./ScreenshotModal";
@@ -403,7 +404,12 @@ export const ConversationThreadPanel: React.FC<
     // Save immediately in history WITHOUT synchronously clearing the draft or
     // mutating href while the browser processes the <a> navigation.
     onAppendMessage(makeOutboundMessage(), false);
-    showTempNotice("Salva! Abrindo no WhatsApp...", 3200);
+    showTempNotice(
+      whatsAppLink?.buttonLabel.includes("Business")
+        ? "Salva! Abrindo WA Business..."
+        : "Salva! Abrindo no WhatsApp...",
+      3200
+    );
 
     if (draftClearTimeoutRef.current !== undefined) {
       window.clearTimeout(draftClearTimeoutRef.current);
@@ -643,8 +649,12 @@ export const ConversationThreadPanel: React.FC<
               {composerMode === "outbound" && whatsAppLink && (
                 <a
                   href={whatsAppLink.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={getWhatsAppLinkTarget(whatsAppLink)}
+                  rel={
+                    whatsAppLink.isNativeScheme
+                      ? undefined
+                      : "noopener noreferrer"
+                  }
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleOpenWhatsAppBusiness}
                   aria-disabled={!draftMessage.trim()}
@@ -716,8 +726,12 @@ export const ConversationThreadPanel: React.FC<
               {whatsAppLink ? (
                 <a
                   href={whatsAppLink.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={getWhatsAppLinkTarget(whatsAppLink)}
+                  rel={
+                    whatsAppLink.isNativeScheme
+                      ? undefined
+                      : "noopener noreferrer"
+                  }
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleOpenWhatsAppBusiness}
                   aria-disabled={!draftMessage.trim()}

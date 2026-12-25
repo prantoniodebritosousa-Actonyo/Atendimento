@@ -297,9 +297,33 @@ function encodeWhatsAppText(message: string): string {
 
 export interface WhatsAppLinkInfo {
   url: string;
+  fallbackUrl?: string;
   isNativeScheme: boolean;
   buttonLabel: string;
   mobileLabel: string;
+}
+
+export function isInIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function getWhatsAppLinkTarget(
+  link: Pick<WhatsAppLinkInfo, "isNativeScheme">
+): "_blank" | "_top" | undefined {
+  if (!link.isNativeScheme) return "_blank";
+  return isInIframe() ? "_top" : undefined;
+}
+
+function buildAndroidBusinessIntent(
+  query: string,
+  fallbackUrl: string
+): string {
+  return `intent://send?${query}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
 }
 
 export function buildWhatsAppLink(
@@ -312,30 +336,39 @@ export function buildWhatsAppLink(
 
   const encodedText = encodeWhatsAppText(message);
   const platform = getPlatformKind();
-  const universalUrl = `https://api.whatsapp.com/send?phone=${digits}&text=${encodedText}`;
+  const query = `phone=${digits}&text=${encodedText}`;
+  const universalUrl = `https://api.whatsapp.com/send?${query}`;
 
   if (mode === "business") {
-    if (platform === "desktop") {
+    if (platform === "android") {
       return {
-        url: `https://web.whatsapp.com/send?phone=${digits}&text=${encodedText}`,
-        isNativeScheme: false,
-        buttonLabel: "Abrir no WhatsApp Business (Web)",
-        mobileLabel: "Abrir no WA Business",
+        url: buildAndroidBusinessIntent(query, universalUrl),
+        fallbackUrl: universalUrl,
+        isNativeScheme: true,
+        buttonLabel: "Abrir no WhatsApp Business",
+        mobileLabel: "Abrir WA Business",
       };
     }
-    // Use official universal HTTPS endpoint on mobile so Android Chrome, iOS Safari,
-    // PWAs, WebViews, and iframes never silently block custom schemes (intent:// / whatsapp-smb://).
+    if (platform === "ios") {
+      return {
+        url: `whatsapp-smb://send?${query}`,
+        fallbackUrl: universalUrl,
+        isNativeScheme: true,
+        buttonLabel: "Abrir no WhatsApp Business",
+        mobileLabel: "Abrir WA Business",
+      };
+    }
     return {
-      url: universalUrl,
+      url: `https://web.whatsapp.com/send?${query}`,
       isNativeScheme: false,
-      buttonLabel: "Abrir no WhatsApp Business",
-      mobileLabel: "Abrir WA Business",
+      buttonLabel: "Abrir no WhatsApp Business (Web)",
+      mobileLabel: "Abrir no WA Business",
     };
   }
 
   if (mode === "web") {
     return {
-      url: `https://web.whatsapp.com/send?phone=${digits}&text=${encodedText}`,
+      url: `https://web.whatsapp.com/send?${query}`,
       isNativeScheme: false,
       buttonLabel: "Abrir no WhatsApp Web",
       mobileLabel: "Abrir WA Web",
@@ -356,28 +389,39 @@ export function buildWhatsAppShareLink(
 ): WhatsAppLinkInfo {
   const encodedText = encodeWhatsAppText(message);
   const platform = getPlatformKind();
-  const universalUrl = `https://api.whatsapp.com/send?text=${encodedText}`;
+  const query = `text=${encodedText}`;
+  const universalUrl = `https://api.whatsapp.com/send?${query}`;
 
   if (mode === "business") {
-    if (platform === "desktop") {
+    if (platform === "android") {
       return {
-        url: `https://web.whatsapp.com/send?text=${encodedText}`,
-        isNativeScheme: false,
-        buttonLabel: "Compartilhar no WhatsApp Business (Web)",
+        url: buildAndroidBusinessIntent(query, universalUrl),
+        fallbackUrl: universalUrl,
+        isNativeScheme: true,
+        buttonLabel: "Compartilhar no WhatsApp Business",
+        mobileLabel: "Enviar WA Business",
+      };
+    }
+    if (platform === "ios") {
+      return {
+        url: `whatsapp-smb://send?${query}`,
+        fallbackUrl: universalUrl,
+        isNativeScheme: true,
+        buttonLabel: "Compartilhar no WhatsApp Business",
         mobileLabel: "Enviar WA Business",
       };
     }
     return {
-      url: universalUrl,
+      url: `https://web.whatsapp.com/send?${query}`,
       isNativeScheme: false,
-      buttonLabel: "Compartilhar no WhatsApp Business",
+      buttonLabel: "Compartilhar no WhatsApp Business (Web)",
       mobileLabel: "Enviar WA Business",
     };
   }
 
   if (mode === "web") {
     return {
-      url: `https://web.whatsapp.com/send?text=${encodedText}`,
+      url: `https://web.whatsapp.com/send?${query}`,
       isNativeScheme: false,
       buttonLabel: "Compartilhar no WhatsApp Web",
       mobileLabel: "Enviar WA Web",

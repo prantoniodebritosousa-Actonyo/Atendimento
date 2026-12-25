@@ -53,6 +53,7 @@ import {
   DEFAULT_PERSON_WELCOME_TEMPLATE,
   formatPhoneDisplay,
   formatPhoneMask,
+  getWhatsAppLinkTarget,
   resolveEffectiveTemplates,
 } from "../utils/whatsapp";
 import { resizeImageFileToDataUrl } from "./ScreenshotModal";
@@ -450,8 +451,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {testWaLink && (
                       <a
                         href={testWaLink.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        target={getWhatsAppLinkTarget(testWaLink)}
+                        rel={
+                          testWaLink.isNativeScheme
+                            ? undefined
+                            : "noopener noreferrer"
+                        }
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />

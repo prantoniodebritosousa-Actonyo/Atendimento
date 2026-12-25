@@ -71,6 +71,7 @@ import {
   formatThreadTranscript,
   getLatestConversationMessage,
   getLatestPastorPhoto,
+  getWhatsAppLinkTarget,
   mergeConversationThreads,
   normalizePhoneDigits,
   resolveEffectiveTemplates,
@@ -2316,8 +2317,12 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
 
                   <a
                     href={shareReportWhatsAppLink.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    target={getWhatsAppLinkTarget(shareReportWhatsAppLink)}
+                    rel={
+                      shareReportWhatsAppLink.isNativeScheme
+                        ? undefined
+                        : "noopener noreferrer"
+                    }
                     onClick={() => {
                       if (deferredStatusTimerRef.current !== undefined) {
                         window.clearTimeout(deferredStatusTimerRef.current);
