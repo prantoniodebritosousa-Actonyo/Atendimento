@@ -60,6 +60,7 @@ interface ConversationThreadPanelProps {
     msg: ConversationMessage,
     clearDraftAfterSend?: boolean
   ) => void;
+  onClearDraftIfMatches?: (expectedText: string) => void;
   onImportMessages: (msgs: ConversationMessage[]) => void;
   onMarkRead: () => void;
   onZoomImage: (dataUrl: string) => void;
@@ -125,6 +126,7 @@ export const ConversationThreadPanel: React.FC<
   onSaveAsDefaultTemplate,
   templateSavedFeedback,
   onAppendMessage,
+  onClearDraftIfMatches,
   onImportMessages,
   onMarkRead,
   onZoomImage,
@@ -155,6 +157,9 @@ export const ConversationThreadPanel: React.FC<
   const outboundTextareaRef = useRef<HTMLTextAreaElement>(null);
   const inboundTextareaRef = useRef<HTMLTextAreaElement>(null);
   const blurTimeoutRef = useRef<number | undefined>(undefined);
+  const noticeTimeoutRef = useRef<number | undefined>(undefined);
+  const draftClearTimeoutRef = useRef<number | undefined>(undefined);
+  const composerInteractingRef = useRef(false);
 
   useEffect(() => {
     setImportMyName((prev) => prev || senderNameHint || "");
@@ -164,6 +169,12 @@ export const ConversationThreadPanel: React.FC<
     return () => {
       if (blurTimeoutRef.current !== undefined) {
         window.clearTimeout(blurTimeoutRef.current);
+      }
+      if (noticeTimeoutRef.current !== undefined) {
+        window.clearTimeout(noticeTimeoutRef.current);
+      }
+      if (draftClearTimeoutRef.current !== undefined) {
+        window.clearTimeout(draftClearTimeoutRef.current);
       }
       onComposerFocusChange?.(false);
     };
@@ -189,12 +200,17 @@ export const ConversationThreadPanel: React.FC<
       window.clearTimeout(blurTimeoutRef.current);
     }
     blurTimeoutRef.current = window.setTimeout(() => {
+      if (composerInteractingRef.current) {
+        composerInteractingRef.current = false;
+        return;
+      }
       setIsComposerFocused(false);
       onComposerFocusChange?.(false);
-    }, 140);
+    }, 240);
   };
 
   const dismissComposerKeyboard = () => {
+    composerInteractingRef.current = false;
     outboundTextareaRef.current?.blur();
     inboundTextareaRef.current?.blur();
     if (blurTimeoutRef.current !== undefined) {
@@ -229,7 +245,11 @@ export const ConversationThreadPanel: React.FC<
   const showTempNotice = (text: string, ms = 2800) => {
     setSendError(null);
     setSendNotice(text);
-    window.setTimeout(() => {
+    if (noticeTimeoutRef.current !== undefined) {
+      window.clearTimeout(noticeTimeoutRef.current);
+    }
+    noticeTimeoutRef.current = window.setTimeout(() => {
+      noticeTimeoutRef.current = undefined;
       setSendNotice((prev) => (prev === text ? null : prev));
     }, ms);
   };
@@ -279,10 +299,31 @@ export const ConversationThreadPanel: React.FC<
     senderLabel: "Você",
   });
 
-  const handleOpenWhatsAppBusiness = () => {
-    if (!draftMessage.trim()) return;
-    onAppendMessage(makeOutboundMessage("whatsapp_business"), true);
-    showTempNotice("Salva no histórico e aberta no WhatsApp Business.", 3200);
+  const handleOpenWhatsAppBusiness = (
+    e: React.MouseEvent<HTMLAnchorElement>
+  ) => {
+    const textToSend = draftMessage.trim();
+    if (!textToSend) {
+      e.preventDefault();
+      setSendError("Digite uma mensagem antes de abrir no WhatsApp.");
+      return;
+    }
+    // Save immediately in history WITHOUT synchronously clearing the draft or
+    // mutating href/pointer-events while the browser processes the <a> navigation.
+    onAppendMessage(makeOutboundMessage("whatsapp_business"), false);
+    showTempNotice("Mensagem salva! Abrindo no WhatsApp...", 3400);
+
+    if (draftClearTimeoutRef.current !== undefined) {
+      window.clearTimeout(draftClearTimeoutRef.current);
+    }
+    draftClearTimeoutRef.current = window.setTimeout(() => {
+      draftClearTimeoutRef.current = undefined;
+      if (onClearDraftIfMatches) {
+        onClearDraftIfMatches(textToSend);
+      } else {
+        onDraftChange("");
+      }
+    }, 650);
   };
 
   const handleRecordManualOutbound = () => {
@@ -461,9 +502,13 @@ export const ConversationThreadPanel: React.FC<
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                const content = await file.text();
-                setImportText(content);
-                setImportError(null);
+                try {
+                  const content = await file.text();
+                  setImportText(content);
+                  setImportError(null);
+                } catch {
+                  setImportError("Não foi possível ler o arquivo selecionado.");
+                }
                 e.target.value = "";
               }}
             />
@@ -596,11 +641,22 @@ export const ConversationThreadPanel: React.FC<
       </div>
 
       {/* WhatsApp Business Composer (Send OR Save Received Reply) */}
-      <div className="shrink-0 space-y-1.5 border-t border-[#e9edef] bg-[#f0f2f5] px-2.5 py-2 pb-safe sm:px-3.5 sm:py-2.5">
+      <div
+        className="shrink-0 space-y-1.5 border-t border-[#e9edef] bg-[#f0f2f5] px-2.5 py-2 pb-safe sm:px-3.5 sm:py-2.5"
+        onPointerDown={() => {
+          composerInteractingRef.current = true;
+        }}
+        onPointerUp={() => {
+          window.setTimeout(() => {
+            composerInteractingRef.current = false;
+          }, 260);
+        }}
+      >
         {/* Top row: mode switch (hides on mobile focus in favor of compact hide-keyboard button) */}
         <div className={isComposerFocused ? "hidden lg:grid lg:grid-cols-2 lg:gap-1 lg:rounded-xl lg:bg-white/80 lg:p-1" : "grid grid-cols-2 gap-1 rounded-xl bg-white/80 p-1"}>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setComposerMode("outbound");
               setSendError(null);
@@ -617,6 +673,7 @@ export const ConversationThreadPanel: React.FC<
           </button>
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setComposerMode("inbound");
               setSendError(null);
@@ -665,6 +722,7 @@ export const ConversationThreadPanel: React.FC<
                 <button
                   key={act.id}
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={act.onClick}
                   className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors sm:min-h-[28px] sm:px-2 ${
                     act.variant === "blue"
@@ -678,6 +736,7 @@ export const ConversationThreadPanel: React.FC<
               ))}
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={onSaveAsDefaultTemplate}
                 title="Salvar texto atual como modelo padrão"
                 className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors sm:min-h-[28px] sm:px-2 ${
@@ -733,22 +792,20 @@ export const ConversationThreadPanel: React.FC<
                 <>
                   <a
                     href={whatsAppLink.url}
-                    target={whatsAppLink.isNativeScheme ? undefined : "_blank"}
-                    rel={
-                      whatsAppLink.isNativeScheme
-                        ? undefined
-                        : "noopener noreferrer"
-                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={handleOpenWhatsAppBusiness}
+                    aria-disabled={!draftMessage.trim()}
                     className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-3 py-2 text-xs font-semibold text-white hover:bg-[#016a57] sm:min-h-[42px] sm:px-4 whitespace-nowrap ${
                       !draftMessage.trim()
-                        ? "pointer-events-none opacity-50"
+                        ? "opacity-50"
                         : ""
                     }`}
                   >
                     <MessageCircle className="h-4 w-4 shrink-0" />
                     <span className="hidden sm:inline">{whatsAppLink.buttonLabel}</span>
-                    <span className="sm:hidden">Abrir no WA Business</span>
+                    <span className="sm:hidden">{whatsAppLink.mobileLabel}</span>
                   </a>
                   <button
                     type="button"
@@ -793,7 +850,17 @@ export const ConversationThreadPanel: React.FC<
                     )}
                     {copied ? "Copiada" : "Copiar"}
                   </button>
-                  <span className="flex-1 truncate text-center text-[11px] font-medium text-[#667781]">
+                  <button
+                    type="button"
+                    disabled={!draftMessage.trim()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleRecordManualOutbound}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-3 text-xs font-semibold text-[#111b21] hover:bg-[#e7fce3] disabled:opacity-50 sm:min-h-[42px] whitespace-nowrap"
+                  >
+                    <Check className="h-4 w-4 text-[#008069]" />
+                    Salvar
+                  </button>
+                  <span className="min-w-0 flex-1 truncate text-right text-[11px] font-medium text-[#667781]">
                     {missingPhoneHint}
                   </span>
                 </>
@@ -830,8 +897,15 @@ export const ConversationThreadPanel: React.FC<
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  const dataUrl = await resizeImageFileToDataUrl(file);
-                  setReplyImageUrl(dataUrl);
+                  try {
+                    const dataUrl = await resizeImageFileToDataUrl(file);
+                    setReplyImageUrl(dataUrl);
+                    setSendError(null);
+                  } catch {
+                    setSendError(
+                      "Não foi possível carregar essa imagem. Tente outra foto (JPG ou PNG)."
+                    );
+                  }
                   e.target.value = "";
                 }}
               />
@@ -875,8 +949,13 @@ export const ConversationThreadPanel: React.FC<
                     const blob = item.getAsFile();
                     if (blob) {
                       e.preventDefault();
-                      const dataUrl = await resizeImageFileToDataUrl(blob);
-                      setReplyImageUrl(dataUrl);
+                      try {
+                        const dataUrl = await resizeImageFileToDataUrl(blob);
+                        setReplyImageUrl(dataUrl);
+                        setSendError(null);
+                      } catch {
+                        setSendError("Não foi possível colar a imagem.");
+                      }
                       return;
                     }
                   }

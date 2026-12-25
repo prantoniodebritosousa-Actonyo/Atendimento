@@ -72,6 +72,7 @@ import {
   getLatestConversationMessage,
   getLatestPastorPhoto,
   mergeConversationThreads,
+  normalizePhoneDigits,
   resolveEffectiveTemplates,
 } from "../utils/whatsapp";
 import { ConversationThreadPanel } from "./ConversationThreadPanel";
@@ -180,6 +181,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   const [isDraggingReport, setIsDraggingReport] = useState(false);
 
   const reportFileInputRef = useRef<HTMLInputElement>(null);
+  const atendimentoRef = useRef<Atendimento>(atendimento);
+  atendimentoRef.current = atendimento;
+  const deferredStatusTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (deferredStatusTimerRef.current !== undefined) {
+        window.clearTimeout(deferredStatusTimerRef.current);
+      }
+    };
+  }, []);
 
   // Reset transient UI state strictly when switching atendimento.id
   useEffect(() => {
@@ -360,11 +372,13 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     overrideSender?: SenderConfig
   ) => {
     const activeSender = overrideSender ?? senderConfig;
+    const latest = atendimentoRef.current;
     const next: Atendimento = {
-      ...atendimento,
+      ...latest,
       ...patch,
       updatedAt: new Date().toISOString(),
     };
+    atendimentoRef.current = next;
 
     const locDisplay =
       [next.personCity, next.personNeighborhood]
@@ -583,11 +597,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           const blob = item.getAsFile();
           if (blob) {
             e.preventDefault();
-            const dataUrl = await resizeImageFileToDataUrl(blob);
-            await handleOrganizeReport({
-              dataUrl,
-              fileName: "conversa-colada.png",
-            });
+            try {
+              const dataUrl = await resizeImageFileToDataUrl(blob);
+              await handleOrganizeReport({
+                dataUrl,
+                fileName: "conversa-colada.png",
+              });
+            } catch {
+              setReportError(
+                "Não foi possível ler a imagem colada. Tente enviar outro print (JPG ou PNG)."
+              );
+            }
             return;
           }
         }
@@ -1057,7 +1077,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     {atendimento.personPhone.replace(/\D/g, "").length >= 10 && (
                       <div className="flex items-center gap-2.5 text-[11px] font-semibold">
                         <a
-                          href={`tel:+55${atendimento.personPhone.replace(/\D/g, "")}`}
+                          href={`tel:+${normalizePhoneDigits(atendimento.personPhone)}`}
                           className="inline-flex items-center gap-1 text-blue-700 hover:underline"
                         >
                           <Phone className="h-3 w-3" />
@@ -1839,6 +1859,15 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("person", msg, clearDraft)
                   }
+                  onClearDraftIfMatches={(expectedText) => {
+                    const latest = atendimentoRef.current;
+                    if (latest.personMessage.trim() === expectedText.trim()) {
+                      applySyncedUpdates({
+                        personMessage: "",
+                        personMessageCustom: true,
+                      });
+                    }
+                  }}
                   onImportMessages={(msgs) =>
                     handleImportThreadMessages("person", msgs)
                   }
@@ -2000,6 +2029,15 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("pastor", msg, clearDraft)
                   }
+                  onClearDraftIfMatches={(expectedText) => {
+                    const latest = atendimentoRef.current;
+                    if (latest.pastorMessage.trim() === expectedText.trim()) {
+                      applySyncedUpdates({
+                        pastorMessage: "",
+                        pastorMessageCustom: true,
+                      });
+                    }
+                  }}
                   onImportMessages={(msgs) =>
                     handleImportThreadMessages("pastor", msgs)
                   }
@@ -2134,13 +2172,20 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const dataUrl = await resizeImageFileToDataUrl(file);
-                        applySyncedUpdates({
-                          reportScreenshotDataUrl: dataUrl,
-                          reportScreenshotFileName:
-                            file.name || "foto-atendimento.jpg",
-                          reportCustom: false,
-                        });
+                        try {
+                          const dataUrl = await resizeImageFileToDataUrl(file);
+                          applySyncedUpdates({
+                            reportScreenshotDataUrl: dataUrl,
+                            reportScreenshotFileName:
+                              file.name || "foto-atendimento.jpg",
+                            reportCustom: false,
+                          });
+                          setReportError(null);
+                        } catch {
+                          setReportError(
+                            "Não foi possível carregar essa foto. Tente outro arquivo JPG ou PNG."
+                          );
+                        }
                         e.target.value = "";
                       }}
                     />
@@ -2177,11 +2222,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                             setIsDraggingReport(false);
                             const file = e.dataTransfer.files?.[0];
                             if (!file || !file.type.startsWith("image/")) return;
-                            const dataUrl = await resizeImageFileToDataUrl(file);
-                            await handleOrganizeReport({
-                              dataUrl,
-                              fileName: file.name || "conversa.png",
-                            });
+                            try {
+                              const dataUrl = await resizeImageFileToDataUrl(file);
+                              await handleOrganizeReport({
+                                dataUrl,
+                                fileName: file.name || "conversa.png",
+                              });
+                            } catch {
+                              setReportError(
+                                "Não foi possível ler a imagem arrastada."
+                              );
+                            }
                           }}
                           className={`rounded-xl border-2 border-dashed p-3 text-center text-xs ${
                             isDraggingReport
@@ -2290,17 +2341,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
 
                   <a
                     href={shareReportWhatsAppLink.url}
-                    target={
-                      shareReportWhatsAppLink.isNativeScheme
-                        ? undefined
-                        : "_blank"
-                    }
-                    rel={
-                      shareReportWhatsAppLink.isNativeScheme
-                        ? undefined
-                        : "noopener noreferrer"
-                    }
-                    onClick={() => applySyncedUpdates({ status: "Concluído" })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      if (deferredStatusTimerRef.current !== undefined) {
+                        window.clearTimeout(deferredStatusTimerRef.current);
+                      }
+                      deferredStatusTimerRef.current = window.setTimeout(() => {
+                        deferredStatusTimerRef.current = undefined;
+                        applySyncedUpdates({ status: "Concluído" });
+                      }, 500);
+                    }}
                     className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                   >
                     <MessageCircle className="h-4 w-4" />

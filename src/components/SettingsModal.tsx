@@ -468,8 +468,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {testWaLink && (
                       <a
                         href={testWaLink.url}
-                        target={testWaLink.isNativeScheme ? undefined : "_blank"}
-                        rel={testWaLink.isNativeScheme ? undefined : "noopener noreferrer"}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
@@ -547,7 +547,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {
                       value: "business" as const,
                       title: "WhatsApp Business",
-                      desc: "Padrão · Abre direto no WA Business do celular",
+                      desc: "Padrão · Link universal confiável no Android e iPhone",
                     },
                     {
                       value: "web" as const,

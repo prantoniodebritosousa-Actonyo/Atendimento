@@ -727,15 +727,19 @@ export default function App() {
   );
 
   const handleCreateFreshAtendimento = useCallback(async () => {
-    const current = atendimentos.find((item) => item.id === selectedId);
+    const current = atendimentosRef.current.find(
+      (item) => item.id === selectedIdRef.current
+    );
     if (current && isBlankAtendimento(current)) {
       const reset = buildFreshAtendimento({
         id: current.id,
         createdAt: current.createdAt,
       });
-      setAtendimentos((prev) =>
-        prev.map((item) => (item.id === current.id ? reset : item))
+      const nextList = atendimentosRef.current.map((item) =>
+        item.id === current.id ? reset : item
       );
+      atendimentosRef.current = nextList;
+      setAtendimentos(nextList);
       setMobileShowDetail(true);
       await saveAtendimento(reset);
       return;
@@ -748,7 +752,7 @@ export default function App() {
     setSelectedId(fresh.id);
     setMobileShowDetail(true);
     await saveAtendimento(fresh);
-  }, [atendimentos, buildFreshAtendimento, selectedId]);
+  }, [buildFreshAtendimento]);
 
   const handleAnalyzeAndCreateFromImage = useCallback(
     async (dataUrl: string, fileName: string) => {
@@ -1094,7 +1098,10 @@ export default function App() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    // Delay revocation so mobile browsers finish reading the Blob before cleanup
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1500);
   };
 
   const safeFileSlug = (name: string) =>
@@ -1278,18 +1285,23 @@ export default function App() {
   const handleUpdateSenderConfig = async (nextSender: SenderConfig) => {
     saveSenderConfigToLocalStorage(nextSender);
     const nextSettings: AppSettings = {
-      ...settings,
+      ...settingsRef.current,
       senderConfig: nextSender,
     };
+    settingsRef.current = nextSettings;
     setSettings(nextSettings);
     const updatedList: Atendimento[] = [];
-    setAtendimentos((prev) =>
-      prev.map((item) => {
-        const synced = syncNonCustomMessages(item, nextSender, directory);
-        if (synced !== item) updatedList.push(synced);
-        return synced;
-      })
-    );
+    const nextAtendimentos = atendimentosRef.current.map((item) => {
+      const synced = syncNonCustomMessages(
+        item,
+        nextSender,
+        directoryRef.current
+      );
+      if (synced !== item) updatedList.push(synced);
+      return synced;
+    });
+    atendimentosRef.current = nextAtendimentos;
+    setAtendimentos(nextAtendimentos);
     await saveSettings(nextSettings);
     if (updatedList.length > 0) {
       await Promise.all(updatedList.map((rec) => saveAtendimento(rec)));
@@ -1301,6 +1313,7 @@ export default function App() {
     label: string
   ) => {
     const isRestoreOfficial = label === BLOCO_BAURU_DIRECTORY_LABEL;
+    directoryRef.current = nextDir;
     setDirectory(nextDir);
     const nextSettings: AppSettings = {
       ...settingsRef.current,
@@ -1449,25 +1462,22 @@ export default function App() {
     const payload: BackupPayload = {
       version: 2,
       exportedAt: new Date().toISOString(),
-      settings,
-      directory,
-      atendimentos,
+      settings: settingsRef.current,
+      directory: directoryRef.current,
+      atendimentos: atendimentosRef.current,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `backup-bloco-bauru-${new Date()
-      .toISOString()
-      .slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(
+      JSON.stringify(payload, null, 2),
+      "application/json",
+      `backup-bloco-bauru-${new Date().toISOString().slice(0, 10)}.json`
+    );
   };
 
   const handleImportBackup = async (payload: BackupPayload) => {
     const restored = await restoreBackup(payload);
+    atendimentosRef.current = restored.atendimentos;
+    directoryRef.current = restored.directory;
+    settingsRef.current = restored.settings;
     setAtendimentos(restored.atendimentos);
     setDirectory(restored.directory);
     setSettings(restored.settings);
@@ -1501,9 +1511,13 @@ export default function App() {
 
   // Keep root height synced with visualViewport so Android/iOS keyboard never hides inputs
   useEffect(() => {
+    let lastHeight = 0;
     const syncViewportHeight = () => {
       const vv = window.visualViewport;
+      if (vv && (vv.scale ?? 1) > 1.02) return;
       const height = vv ? Math.round(vv.height) : window.innerHeight;
+      if (!height || height === lastHeight) return;
+      lastHeight = height;
       document.documentElement.style.setProperty("--app-height", `${height}px`);
     };
     syncViewportHeight();
@@ -1511,12 +1525,10 @@ export default function App() {
     window.addEventListener("resize", syncViewportHeight);
     window.addEventListener("orientationchange", syncViewportHeight);
     vv?.addEventListener("resize", syncViewportHeight);
-    vv?.addEventListener("scroll", syncViewportHeight);
     return () => {
       window.removeEventListener("resize", syncViewportHeight);
       window.removeEventListener("orientationchange", syncViewportHeight);
       vv?.removeEventListener("resize", syncViewportHeight);
-      vv?.removeEventListener("scroll", syncViewportHeight);
     };
   }, []);
 

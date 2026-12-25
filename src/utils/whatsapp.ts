@@ -198,8 +198,15 @@ export function resolveEffectiveTemplates(
  */
 export function normalizePhoneDigits(raw: string): string {
   const primaryPart = raw.split(/[\/|;]/)[0] ?? raw;
-  const digits = primaryPart.replace(/\D/g, "");
+  let digits = primaryPart.replace(/\D/g, "");
   if (!digits) return "";
+  // Remove leading 0 from Brazilian DDD formats (ex.: 014997308626 or 55014997308626)
+  if (digits.startsWith("0") && (digits.length === 11 || digits.length === 12)) {
+    digits = digits.slice(1);
+  }
+  if (digits.startsWith("550") && (digits.length === 13 || digits.length === 14)) {
+    digits = `55${digits.slice(3)}`;
+  }
   if (digits.startsWith("55") && digits.length >= 12 && digits.length <= 13) {
     return digits;
   }
@@ -259,10 +266,18 @@ function getPlatformKind(): "android" | "ios" | "desktop" {
   return "desktop";
 }
 
+function encodeWhatsAppText(message: string): string {
+  return encodeURIComponent(message).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
 export interface WhatsAppLinkInfo {
   url: string;
   isNativeScheme: boolean;
   buttonLabel: string;
+  mobileLabel: string;
 }
 
 export function buildWhatsAppLink(
@@ -273,31 +288,26 @@ export function buildWhatsAppLink(
   const digits = normalizePhoneDigits(phone);
   if (digits.length < 10) return null;
 
-  const encodedText = encodeURIComponent(message);
+  const encodedText = encodeWhatsAppText(message);
   const platform = getPlatformKind();
+  const universalUrl = `https://api.whatsapp.com/send?phone=${digits}&text=${encodedText}`;
 
   if (mode === "business") {
-    if (platform === "android") {
-      const fallbackUrl = encodeURIComponent(
-        `https://api.whatsapp.com/send?phone=${digits}&text=${encodedText}`
-      );
+    if (platform === "desktop") {
       return {
-        url: `intent://send?phone=${digits}&text=${encodedText}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${fallbackUrl};end`,
-        isNativeScheme: true,
-        buttonLabel: "Abrir no WhatsApp Business",
+        url: `https://web.whatsapp.com/send?phone=${digits}&text=${encodedText}`,
+        isNativeScheme: false,
+        buttonLabel: "Abrir no WhatsApp Business (Web)",
+        mobileLabel: "Abrir no WA Business",
       };
     }
-    if (platform === "ios") {
-      return {
-        url: `whatsapp-smb://send?phone=${digits}&text=${encodedText}`,
-        isNativeScheme: true,
-        buttonLabel: "Abrir no WhatsApp Business",
-      };
-    }
+    // Use official universal HTTPS endpoint on mobile so Android Chrome, iOS Safari,
+    // PWAs, WebViews, and iframes never silently block custom schemes (intent:// / whatsapp-smb://).
     return {
-      url: `https://web.whatsapp.com/send?phone=${digits}&text=${encodedText}`,
+      url: universalUrl,
       isNativeScheme: false,
-      buttonLabel: "Abrir no WhatsApp Business (Web)",
+      buttonLabel: "Abrir no WhatsApp Business",
+      mobileLabel: "Abrir WA Business",
     };
   }
 
@@ -306,13 +316,15 @@ export function buildWhatsAppLink(
       url: `https://web.whatsapp.com/send?phone=${digits}&text=${encodedText}`,
       isNativeScheme: false,
       buttonLabel: "Abrir no WhatsApp Web",
+      mobileLabel: "Abrir WA Web",
     };
   }
 
   return {
-    url: `https://wa.me/${digits}?text=${encodedText}`,
+    url: universalUrl,
     isNativeScheme: false,
     buttonLabel: "Abrir no WhatsApp",
+    mobileLabel: "Abrir WhatsApp",
   };
 }
 
@@ -320,31 +332,24 @@ export function buildWhatsAppShareLink(
   message: string,
   mode: WhatsAppAppMode = "business"
 ): WhatsAppLinkInfo {
-  const encodedText = encodeURIComponent(message);
+  const encodedText = encodeWhatsAppText(message);
   const platform = getPlatformKind();
+  const universalUrl = `https://api.whatsapp.com/send?text=${encodedText}`;
 
   if (mode === "business") {
-    if (platform === "android") {
-      const fallbackUrl = encodeURIComponent(
-        `https://api.whatsapp.com/send?text=${encodedText}`
-      );
+    if (platform === "desktop") {
       return {
-        url: `intent://send?text=${encodedText}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${fallbackUrl};end`,
-        isNativeScheme: true,
-        buttonLabel: "Compartilhar no WhatsApp Business",
-      };
-    }
-    if (platform === "ios") {
-      return {
-        url: `whatsapp-smb://send?text=${encodedText}`,
-        isNativeScheme: true,
-        buttonLabel: "Compartilhar no WhatsApp Business",
+        url: `https://web.whatsapp.com/send?text=${encodedText}`,
+        isNativeScheme: false,
+        buttonLabel: "Compartilhar no WhatsApp Business (Web)",
+        mobileLabel: "Enviar WA Business",
       };
     }
     return {
-      url: `https://web.whatsapp.com/send?text=${encodedText}`,
+      url: universalUrl,
       isNativeScheme: false,
-      buttonLabel: "Compartilhar no WhatsApp Business (Web)",
+      buttonLabel: "Compartilhar no WhatsApp Business",
+      mobileLabel: "Enviar WA Business",
     };
   }
 
@@ -353,13 +358,15 @@ export function buildWhatsAppShareLink(
       url: `https://web.whatsapp.com/send?text=${encodedText}`,
       isNativeScheme: false,
       buttonLabel: "Compartilhar no WhatsApp Web",
+      mobileLabel: "Enviar WA Web",
     };
   }
 
   return {
-    url: `https://wa.me/?text=${encodedText}`,
+    url: universalUrl,
     isNativeScheme: false,
     buttonLabel: "Compartilhar no WhatsApp",
+    mobileLabel: "Enviar WhatsApp",
   };
 }
 

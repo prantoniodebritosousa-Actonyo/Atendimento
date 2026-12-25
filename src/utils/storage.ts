@@ -180,18 +180,33 @@ export async function loadAllData(): Promise<{
       settings: mergedSettings,
     };
   } catch {
-    const rawA = localStorage.getItem(LS_FALLBACK_ATENDIMENTOS);
-    const rawD = localStorage.getItem(LS_FALLBACK_DIRECTORY);
-    const rawMeta = localStorage.getItem(LS_SETTINGS_META);
-    const atendimentos: Atendimento[] = rawA ? JSON.parse(rawA) : [];
-    const directory: ChurchDirectoryEntry[] = rawD
-      ? JSON.parse(rawD)
-      : BLOCO_BAURU_DIRECTORY;
-    const meta = rawMeta ? JSON.parse(rawMeta) : {};
+    const safeParse = <T,>(raw: string | null, fallback: T): T => {
+      if (!raw) return fallback;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return fallback;
+      }
+    };
+    const atendimentos = safeParse<Atendimento[]>(
+      localStorage.getItem(LS_FALLBACK_ATENDIMENTOS),
+      []
+    );
+    const directory = safeParse<ChurchDirectoryEntry[]>(
+      localStorage.getItem(LS_FALLBACK_DIRECTORY),
+      BLOCO_BAURU_DIRECTORY
+    );
+    const meta = safeParse<Partial<AppSettings>>(
+      localStorage.getItem(LS_SETTINGS_META),
+      {}
+    );
 
     return {
-      atendimentos,
-      directory: directory.length > 0 ? directory : BLOCO_BAURU_DIRECTORY,
+      atendimentos: Array.isArray(atendimentos) ? atendimentos : [],
+      directory:
+        Array.isArray(directory) && directory.length > 0
+          ? directory
+          : BLOCO_BAURU_DIRECTORY,
       settings: {
         ...DEFAULT_SETTINGS,
         ...meta,
