@@ -710,19 +710,32 @@ Se algum campo não estiver visível em determinado card, retorne "".`;
     }
   });
 
-  // 1b. Organize Etapa 4 Attendance Report
+  // 1b. Organize & Auto-Generate Etapa 4 Attendance Report
   app.post("/api/organize-report", async (req, res) => {
     try {
-      const { imageBase64, mimeType, rawText, context } = req.body ?? {};
+      const { imageBase64, mimeType, rawText, context, mode } = req.body ?? {};
       const hasImage =
         typeof imageBase64 === "string" && imageBase64.trim().length > 0;
       const hasRawText =
         typeof rawText === "string" && rawText.trim().length > 0;
+      const ctxObj = (context && typeof context === "object"
+        ? context
+        : {}) as Record<string, unknown>;
 
-      if (!hasImage && !hasRawText) {
+      const hasContextData = Boolean(
+        String(ctxObj.personTranscript ?? "").trim() ||
+          String(ctxObj.pastorTranscript ?? "").trim() ||
+          String(ctxObj.pastorReport ?? "").trim() ||
+          String(ctxObj.userNotes ?? "").trim() ||
+          String(ctxObj.initialSummary ?? "").trim() ||
+          String(ctxObj.personName ?? "").trim() ||
+          String(ctxObj.churchName ?? "").trim()
+      );
+
+      if (!hasImage && !hasRawText && !hasContextData) {
         res.status(400).json({
           error:
-            "Envie um print da conversa ou cole o texto da conversa para organizar o relato.",
+            "Preencha os dados ou tenha mensagens na conversa antes de gerar o relato automático.",
         });
         return;
       }
@@ -760,36 +773,70 @@ Se algum campo não estiver visível em determinado card, retorne "".`;
         });
       }
 
-      const ctxObj = (context && typeof context === "object"
-        ? context
-        : {}) as Record<string, unknown>;
+      const hasPhoto = Boolean(ctxObj.hasPhoto);
+      const personTranscript = String(ctxObj.personTranscript ?? "")
+        .trim()
+        .slice(0, 8000);
+      const pastorTranscript = String(ctxObj.pastorTranscript ?? "")
+        .trim()
+        .slice(0, 8000);
+      const pastorReportRaw = String(ctxObj.pastorReport ?? "")
+        .trim()
+        .slice(0, 4000);
+      const userNotes = String(ctxObj.userNotes ?? "")
+        .trim()
+        .slice(0, 4000);
+
       const contextLines = [
-        ctxObj.personName ? `Nome já informado: ${String(ctxObj.personName)}` : "",
-        ctxObj.personPhone ? `Telefone já informado: ${String(ctxObj.personPhone)}` : "",
+        ctxObj.personName ? `Pessoa: ${String(ctxObj.personName)}` : "",
+        ctxObj.personPhone ? `Telefone: ${String(ctxObj.personPhone)}` : "",
         ctxObj.cityNeighborhood
-          ? `Cidade/Bairro: ${String(ctxObj.cityNeighborhood)}`
+          ? `Localidade: ${String(ctxObj.cityNeighborhood)}`
           : "",
         ctxObj.churchName ? `Igreja indicada: ${String(ctxObj.churchName)}` : "",
         ctxObj.pastorName ? `Pastor responsável: ${String(ctxObj.pastorName)}` : "",
+        ctxObj.status ? `Status atual no app: ${String(ctxObj.status)}` : "",
         ctxObj.initialSummary
-          ? `Motivo inicial (Etapa 1): ${String(ctxObj.initialSummary)}`
+          ? `Motivo/Pedido inicial: ${String(ctxObj.initialSummary)}`
           : "",
+        `Foto do atendimento anexada: ${hasPhoto ? "SIM" : "NÃO"}`,
       ]
         .filter(Boolean)
         .join("\n");
 
-      const prompt = `Você é um assistente de organização de atendimentos do Bloco Bauru (Igreja Universal).
-Analise o material enviado (print da conversa e/ou texto bruto da conversa) junto com os dados já preenchidos do atendimento e organize um resumo claro, fiel e objetivo para o Relato Oficial do Atendimento.
+      const prompt = `Você é o redator oficial de relatos de atendimento do Bloco Bauru (Igreja Universal).
+Modo solicitado: ${mode === "refine" ? "refinar o relato com base no que o pastor relatou e nas observações do atendente" : "gerar relato automático completo analisando tudo o que aconteceu no atendimento"}.
 
-${contextLines ? `Dados já preenchidos no atendimento:\n${contextLines}\n` : ""}
-${hasRawText ? `Texto bruto da conversa colado pelo atendente:\n"""\n${String(rawText).slice(0, 12000)}\n"""\n` : ""}
+DADOS DO ATENDIMENTO:
+${contextLines}
 
-Retorne um JSON com:
-- summary: Resumo objetivo e acolhedor do relato completo (2 a 5 frases em português claro, destacando o motivo/pedido da pessoa, o que foi combinado na conversa e se já confirmou horário ou encaminhamento). Não invente informações não presentes na conversa ou nos dados acima.
-- detectedPersonName: Nome da pessoa identificado na conversa/print (ou "" se não houver novidade).
-- detectedPhone: Telefone identificado na conversa/print (ou "" se não houver novidade).
-- detectedCityNeighborhood: Cidade/bairro identificado na conversa/print (ou "" se não houver novidade).
-- suggestedStatus: Sugestão de status entre: "Novo", "Em Acolhimento", "Igreja Definida", "Pastor Acionado", "Concluído".`;
+${personTranscript ? `HISTÓRICO DA CONVERSA COM A PESSOA:\n"""\n${personTranscript}\n"""\n` : "HISTÓRICO DA CONVERSA COM A PESSOA: (nenhuma mensagem registrada)\n"}
+${pastorTranscript ? `HISTÓRICO DA CONVERSA COM O PASTOR:\n"""\n${pastorTranscript}\n"""\n` : "HISTÓRICO DA CONVERSA COM O PASTOR: (nenhuma mensagem registrada)\n"}
+${pastorReportRaw ? `RELATO DIRETO DO PASTOR:\n"""\n${pastorReportRaw}\n"""\n` : ""}
+${userNotes ? `OBSERVAÇÃO / RASCUNHO DO ATENDENTE:\n"""\n${userNotes}\n"""\n` : ""}
+${hasRawText ? `TEXTO EXTRA COLADO:\n"""\n${String(rawText).slice(0, 6000)}\n"""\n` : ""}
+
+INSTRUÇÕES IMPORTANTES:
+1. Classifique corretamente o desfecho real (outcome):
+   - "atendido": se o pastor confirmou que a pessoa compareceu / foi atendida (ou o atendente escreveu isso).
+   - "encaminhado_outro_estado": se a pessoa mora/estará em outro estado ou fora da área de atendimento e foi encaminhada.
+   - "nao_respondeu": se o atendente enviou mensagem(ns) para a pessoa e ela não respondeu / não retornou.
+   - "agendado": se a pessoa confirmou dia/horário para ir à igreja, mas ainda não há confirmação de que já foi atendida.
+   - "aguardando_pastor": se o pastor já foi acionado e ainda não retornou com o relato/foto.
+   - "em_andamento": outros casos em conversa/triagem.
+2. Escreva summary em português claro, respeitoso, direto e natural (2 a 4 frases), pronto para o relatório oficial:
+   - Informe claramente o que aconteceu (se foi atendida, encaminhada para outro estado, não respondeu, agendada, ou aguardando retorno do pastor).
+   - Se foi atendida, incorpore de forma fiel e bem escrita tudo o que o pastor relatou (sem inventar fatos).
+   - Se o atendente escreveu uma observação/rascunho, refine e incorpore com boa redação.
+   - Não repita telefone ou data dentro de summary pois esses campos já aparecem no cabeçalho do relato.
+3. Em pastorHighlights, entregue apenas o texto refinado/bem escrito do que o pastor relatou sobre o atendimento (ou "" se o pastor não relatou nada ainda).
+4. Em photoNote:
+   - Se hasPhoto for true: "Foto do atendimento anexada."
+   - Se outcome for "atendido" e hasPhoto for false: "Pendente — anexar a foto do atendimento."
+   - Nos demais casos sem foto: "Não aplicável / aguardando."
+5. Nunca invente fatos, nomes, horários, estados ou relatos que não estejam nos dados acima.
+
+Retorne apenas o JSON no formato solicitado.`;
 
       inputBlocks.push({ type: "text", text: prompt });
 
@@ -798,14 +845,22 @@ Retorne um JSON com:
         schema: {
           type: "object",
           properties: {
+            outcome: { type: "string" },
+            outcomeLabel: { type: "string" },
             summary: { type: "string" },
+            pastorHighlights: { type: "string" },
+            photoNote: { type: "string" },
             detectedPersonName: { type: "string" },
             detectedPhone: { type: "string" },
             detectedCityNeighborhood: { type: "string" },
             suggestedStatus: { type: "string" },
           },
           required: [
+            "outcome",
+            "outcomeLabel",
             "summary",
+            "pastorHighlights",
+            "photoNote",
             "detectedPersonName",
             "detectedPhone",
             "detectedCityNeighborhood",
@@ -816,7 +871,11 @@ Retorne um JSON com:
 
       const parsed = extractJsonObject(outputText);
       res.json({
+        outcome: String(parsed.outcome ?? "").trim(),
+        outcomeLabel: String(parsed.outcomeLabel ?? "").trim(),
         summary: String(parsed.summary ?? "").trim(),
+        pastorHighlights: String(parsed.pastorHighlights ?? "").trim(),
+        photoNote: String(parsed.photoNote ?? "").trim(),
         detectedPersonName: String(parsed.detectedPersonName ?? "").trim(),
         detectedPhone: String(parsed.detectedPhone ?? "").trim(),
         detectedCityNeighborhood: String(
@@ -829,7 +888,7 @@ Retorne um JSON com:
       res.status(getHttpStatusForError(err)).json({
         error: formatFriendlyGeminiError(
           err,
-          "Não foi possível organizar o relato automaticamente no momento."
+          "Não foi possível gerar o relato automático no momento."
         ),
       });
     }
@@ -1993,7 +2052,8 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
 
   app.post("/api/whatsapp/extract-reply", async (req, res) => {
     try {
-      const { imageBase64, mimeType, senderHint } = req.body ?? {};
+      const { imageBase64, mimeType, senderHint, existingMessages } =
+        req.body ?? {};
       if (typeof imageBase64 !== "string" || !imageBase64.trim()) {
         res.status(400).json({ error: "Imagem não enviada." });
         return;
@@ -2016,14 +2076,43 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido neste formato (sem texto fora do J
             : mimeType.toLowerCase()
           : "image/jpeg";
 
-      const ai = getAiClient();
-      const prompt = `Extraia a última resposta ou as mensagens recebidas da outra pessoa (${
+      const safeSender =
         typeof senderHint === "string" && senderHint.trim()
-          ? senderHint.trim()
-          : "contato"
-      }) visíveis neste print de WhatsApp.
+          ? senderHint.trim().slice(0, 80)
+          : "contato";
+
+      const safeExisting = Array.isArray(existingMessages)
+        ? existingMessages
+            .slice(-40)
+            .map((m) => ({
+              direction:
+                m?.direction === "outbound" ? "outbound" : "inbound",
+              text: String(m?.text ?? "").trim().slice(0, 500),
+            }))
+            .filter((m) => m.text.length > 0)
+        : [];
+
+      const existingInboundBlock =
+        safeExisting.length > 0
+          ? `\n\nMensagens JÁ SALVAS na conversa do app (NÃO repita nenhuma destas mensagens recebidas):\n${safeExisting
+              .filter((m) => m.direction === "inbound")
+              .map((m, i) => `${i + 1}. "${m.text}"`)
+              .join("\n")}`
+          : "";
+
+      const ai = getAiClient();
+      const prompt = `Analise este print de conversa do WhatsApp com "${safeSender}".
+Identifique APENAS as mensagens RECEBIDAS dessa pessoa (balões à ESQUERDA, normalmente brancos/cinza-escuro no WhatsApp).
+Ignore completamente:
+- mensagens enviadas por nós (balões à DIREITA / verdes);
+- cabeçalho do app, barra de digitação, datas de sistema ("Hoje", "Ontem") e avisos de criptografia;
+- qualquer mensagem recebida que JÁ ESTEJA na lista de mensagens já salvas abaixo (mesmo com pequena diferença de pontuação, quebra de linha ou emoji).${existingInboundBlock}
+
 Retorne em JSON:
-- replyText: Transcrição fiel da(s) mensagem(ns) recebida(s) mais recente(s) (ignore mensagens enviadas por nós à direita, foque nas recebidas à esquerda; se houver várias seguidas da pessoa, junte em linhas limpas).`;
+- missingMessages: lista em ordem cronológica (de cima para baixo) APENAS com as respostas recebidas que ainda FALTAM no app. Cada item tem:
+  - text: transcrição fiel da mensagem (se for foto/áudio sem texto, descreva brevemente entre colchetes, ex.: "[Foto enviada]" ou "[Áudio]");
+  - time: horário exibido no balão (ex.: "14:32"), ou "" se não aparecer.
+- replyText: as mensagens de missingMessages unidas por quebra de linha ("" se não houver nenhuma nova).`;
 
       const outputText = await runFastVisionInteraction(ai, {
         input: [
@@ -2034,13 +2123,42 @@ Retorne em JSON:
           type: "object",
           properties: {
             replyText: { type: "string" },
+            missingMessages: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  text: { type: "string" },
+                  time: { type: "string" },
+                },
+                required: ["text", "time"],
+              },
+            },
           },
-          required: ["replyText"],
+          required: ["replyText", "missingMessages"],
         },
       });
 
       const parsed = extractJsonObject(outputText);
-      res.json({ replyText: String(parsed.replyText ?? "").trim() });
+      const rawList = Array.isArray(parsed.missingMessages)
+        ? parsed.missingMessages
+        : [];
+      const missingMessages = rawList
+        .map((item: unknown) => {
+          const obj = (item ?? {}) as { text?: unknown; time?: unknown };
+          return {
+            text: String(obj.text ?? "").trim(),
+            time: String(obj.time ?? "").trim(),
+          };
+        })
+        .filter((item: { text: string }) => item.text.length > 0);
+
+      const replyText =
+        missingMessages.length > 0
+          ? missingMessages.map((m: { text: string }) => m.text).join("\n")
+          : String(parsed.replyText ?? "").trim();
+
+      res.json({ replyText, missingMessages });
     } catch (err) {
       res.status(getHttpStatusForError(err)).json({
         error: formatFriendlyGeminiError(

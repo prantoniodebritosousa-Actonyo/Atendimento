@@ -30,6 +30,11 @@ Já localizamos a Igreja Universal mais próxima de você!
 
 Qual horário fica melhor para você ir até lá hoje?`;
 
+export const DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE = `Olá, {nome}! Tudo bem?
+
+Conseguiu verificar qual horário fica melhor para comparecer ao atendimento presencial na {igreja} ({endereco})?
+O pastor já está avisado para recebê-lo(a).`;
+
 export const DEFAULT_PASTOR_REFERRAL_TEMPLATE = `Olá, Pastor {pastor}, tudo bem com o senhor?
 
 Estamos encaminhando um atendimento do Bloco Bauru para a {igreja}:
@@ -42,10 +47,17 @@ Estamos encaminhando um atendimento do Bloco Bauru para a {igreja}:
 A pessoa já recebeu o endereço da igreja e foi orientada a procurar o senhor. O senhor já pode entrar em contato para combinar o melhor horário para o atendimento.
 Peço que me envie uma foto e o relato do atendimento para registrarmos no sistema. Agradecemos!`;
 
+export const DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE = `Olá, {pastor}, a paz!
+
+Passando para confirmar se o senhor já conseguiu falar ou atender {nome}{igreja}.
+Assim que o atendimento for realizado, por favor nos envie aqui a foto e um breve relato para registrarmos no sistema. Obrigada!`;
+
 export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplates = {
   personWelcome: DEFAULT_PERSON_WELCOME_TEMPLATE,
   personChurchAddress: DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+  personConfirmTime: DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
   pastorReferral: DEFAULT_PASTOR_REFERRAL_TEMPLATE,
+  pastorFollowUpPhoto: DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
 };
 
 export const WHATSAPP_TEMPLATES = {
@@ -173,7 +185,7 @@ export function buildEncaminhamentoPastorTemplate(params: {
 
 export function resolveEffectiveTemplates(
   senderConfig?: Partial<SenderConfig>
-): MessageTemplates {
+): Required<MessageTemplates> {
   const custom = senderConfig?.templates;
   return {
     personWelcome:
@@ -185,10 +197,20 @@ export function resolveEffectiveTemplates(
       custom.personChurchAddress.trim()
         ? custom.personChurchAddress
         : DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+    personConfirmTime:
+      typeof custom?.personConfirmTime === "string" &&
+      custom.personConfirmTime.trim()
+        ? custom.personConfirmTime
+        : DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
     pastorReferral:
       typeof custom?.pastorReferral === "string" && custom.pastorReferral.trim()
         ? custom.pastorReferral
         : DEFAULT_PASTOR_REFERRAL_TEMPLATE,
+    pastorFollowUpPhoto:
+      typeof custom?.pastorFollowUpPhoto === "string" &&
+      custom.pastorFollowUpPhoto.trim()
+        ? custom.pastorFollowUpPhoto
+        : DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
   };
 }
 
@@ -729,6 +751,8 @@ export function buildOfficialWhatsappReport(params: {
   summary: string;
   pastorReport?: string;
   hasPastorPhoto?: boolean;
+  outcomeLabel?: string;
+  photoNote?: string;
   status: AtendimentoStatus;
   senderConfig: SenderConfig;
   directory?: ChurchDirectoryEntry[];
@@ -760,6 +784,11 @@ export function buildOfficialWhatsappReport(params: {
     pastorLabel = resolved.pastorName;
   }
 
+  const cleanSummary = params.summary.trim();
+  const cleanPastorReport = params.pastorReport?.trim() ?? "";
+  const statusDisplay =
+    params.outcomeLabel?.trim() || getStatusDisplayLabel(params.status);
+
   const lines = [
     `*RELATO DE ATENDIMENTO · BLOCO BAURU*`,
     ``,
@@ -768,21 +797,29 @@ export function buildOfficialWhatsappReport(params: {
     `Localidade: ${params.cityNeighborhood.trim() || params.church?.city || "Não informado"}`,
     `Igreja: ${churchLabel}`,
     `Pastor: ${pastorLabel}`,
-    `Status: ${getStatusDisplayLabel(params.status)}`,
+    `Situação: ${statusDisplay}`,
     ``,
     `*Resumo / Desfecho:*`,
-    params.summary.trim() || "Atendimento encaminhado pela equipe do Bloco Bauru.",
+    cleanSummary || "Atendimento em acompanhamento pela equipe do Bloco Bauru.",
   ];
 
-  const cleanPastorReport = params.pastorReport?.trim();
-  if (cleanPastorReport) {
+  // Only include separate Pastor block if it isn't already verbatim inside the summary
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  if (
+    cleanPastorReport &&
+    !norm(cleanSummary).includes(norm(cleanPastorReport))
+  ) {
     lines.push(``, `*Relato do Pastor:*`, cleanPastorReport);
   }
 
-  lines.push(
-    ``,
-    `Foto do atendimento: ${params.hasPastorPhoto ? "Enviada pelo pastor (anexada)" : "Aguardando envio"}`
-  );
+  const photoLine = params.hasPastorPhoto
+    ? "Anexada"
+    : params.photoNote?.trim() ||
+      (params.status === "Concluído"
+        ? "Pendente — anexar foto se houve atendimento presencial"
+        : "Aguardando envio");
+
+  lines.push(``, `Foto do atendimento: ${photoLine}`);
 
   const channelName = params.senderConfig.channelName.trim();
   if (channelName) {
@@ -977,12 +1014,21 @@ export function buildPersonConfirmTimeMessage(params: {
   church?: ChurchDirectoryEntry;
   senderConfig: SenderConfig;
 }): string {
+  const templates = resolveEffectiveTemplates(params.senderConfig);
   const firstName = params.personName.trim().split(/\s+/)[0] || "";
-  const greeting = firstName ? `Olá, ${firstName}!` : "Olá!";
-  const churchPart = params.church
-    ? ` na ${params.church.church} (${params.church.fullAddress || params.church.city})`
-    : " na Igreja Universal indicada";
-  const body = `${greeting} Tudo bem?\n\nConseguiu verificar qual horário fica melhor para comparecer ao atendimento presencial${churchPart}?\nO pastor já está avisado para recebê-lo(a).`;
+  const churchName = params.church
+    ? params.church.church
+    : "Igreja Universal indicada";
+  const address = params.church
+    ? params.church.fullAddress || params.church.city
+    : "";
+
+  const body = renderTemplateVariables(templates.personConfirmTime, {
+    nome: firstName,
+    igreja: churchName,
+    endereco: address,
+    cidade: params.church?.city || "",
+  });
   return appendSignature(body, params.senderConfig.signature);
 }
 
@@ -992,6 +1038,7 @@ export function buildPastorFollowUpPhotoMessage(params: {
   church?: ChurchDirectoryEntry;
   senderConfig: SenderConfig;
 }): string {
+  const templates = resolveEffectiveTemplates(params.senderConfig);
   const pastorDisplay =
     params.pastorName &&
     !params.pastorName.toUpperCase().includes("SEM PASTOR")
@@ -999,7 +1046,13 @@ export function buildPastorFollowUpPhotoMessage(params: {
       : "Pastor";
   const personDisplay = params.personName.trim() || "da pessoa encaminhada";
   const churchPart = params.church ? ` (${params.church.church})` : "";
-  const body = `Olá, ${pastorDisplay}, a paz!\n\nPassando para confirmar se o senhor já conseguiu falar ou atender ${personDisplay}${churchPart}.\nAssim que o atendimento for realizado, por favor nos envie aqui a foto e um breve relato para registrarmos no sistema. Obrigada!`;
+
+  const body = renderTemplateVariables(templates.pastorFollowUpPhoto, {
+    pastor: pastorDisplay,
+    nome: personDisplay,
+    igreja: churchPart,
+    cidade: params.church?.city || "",
+  });
   return appendSignature(body, params.senderConfig.signature);
 }
 

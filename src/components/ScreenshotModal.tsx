@@ -14,6 +14,7 @@ interface ScreenshotModalProps {
   onClose: () => void;
   onImageReady: (dataUrl: string, fileName: string) => Promise<void>;
   onCreateFallbackWithImage: (dataUrl: string, fileName: string) => Promise<void>;
+  onCreateManual?: () => void;
   externalPendingImage?: { dataUrl: string; fileName: string } | null;
   isProcessing: boolean;
   error: string | null;
@@ -116,6 +117,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   onClose,
   onImageReady,
   onCreateFallbackWithImage,
+  onCreateManual,
   externalPendingImage,
   isProcessing,
   error,
@@ -333,21 +335,30 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                   <span className="hidden sm:inline">Ou arraste e solte uma imagem PNG, JPG ou WebP do seu computador ou celular.</span>
                 </p>
 
-                <div className="mt-6 flex w-full flex-col items-center justify-center gap-3 sm:w-auto sm:flex-row sm:flex-wrap">
+                <div className="mt-6 flex w-full flex-col items-center justify-center gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:scale-[0.98] sm:min-h-0 sm:w-auto sm:rounded-lg whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#008069] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#016a57] active:scale-[0.98] sm:min-h-[42px] sm:w-auto sm:rounded-lg whitespace-nowrap shrink-0"
                   >
                     <Upload className="h-4 w-4" />
                     <span className="sm:hidden">Escolher Print / Foto</span>
                     <span className="hidden sm:inline">Selecionar Arquivo</span>
                   </button>
-                  <span className="hidden items-center gap-1.5 text-xs text-slate-500 sm:inline-flex">
-                    <Clipboard className="h-3.5 w-3.5" />
-                    Ctrl+V direto na tela também funciona
-                  </span>
+                  {onCreateManual && (
+                    <button
+                      type="button"
+                      onClick={onCreateManual}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:w-auto sm:rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      Preencher manualmente
+                    </button>
+                  )}
                 </div>
+                <span className="mt-3 hidden items-center gap-1.5 text-xs text-slate-500 sm:inline-flex">
+                  <Clipboard className="h-3.5 w-3.5" />
+                  Ctrl+V direto na tela também funciona
+                </span>
               </>
             )}
 

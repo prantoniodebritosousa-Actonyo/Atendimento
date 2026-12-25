@@ -54,7 +54,9 @@ export interface PastorOption {
 export interface MessageTemplates {
   personWelcome: string;
   personChurchAddress: string;
+  personConfirmTime?: string;
   pastorReferral: string;
+  pastorFollowUpPhoto?: string;
 }
 
 export interface SenderConfig {

@@ -46,8 +46,10 @@ import { DEFAULT_WHATSAPP_AVATAR_URL } from "../utils/storage";
 import {
   buildPublicWhatsAppUrl,
   buildWhatsAppLink,
+  DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
   DEFAULT_PASTOR_REFERRAL_TEMPLATE,
   DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+  DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
   DEFAULT_PERSON_WELCOME_TEMPLATE,
   formatPhoneDisplay,
   formatPhoneMask,
@@ -130,9 +132,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
 
   // Templates draft state
-  const [templateDraft, setTemplateDraft] = useState<MessageTemplates>(() =>
-    resolveEffectiveTemplates(settings.senderConfig)
-  );
+  const [templateDraft, setTemplateDraft] = useState<
+    Required<MessageTemplates>
+  >(() => resolveEffectiveTemplates(settings.senderConfig));
   const [templatesSavedNotice, setTemplatesSavedNotice] = useState(false);
 
   // Directory search & import state
@@ -157,7 +159,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const personWelcomeRef = useRef<HTMLTextAreaElement>(null);
   const personAddressRef = useRef<HTMLTextAreaElement>(null);
+  const personConfirmTimeRef = useRef<HTMLTextAreaElement>(null);
   const pastorReferralRef = useRef<HTMLTextAreaElement>(null);
+  const pastorFollowUpRef = useRef<HTMLTextAreaElement>(null);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -282,14 +286,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               id="settings-modal-title"
               className="truncate text-base font-semibold text-slate-900 sm:text-lg"
             >
-              <span className="sm:hidden">Configurações</span>
-              <span className="hidden sm:inline">
-                Configurações — WhatsApp & Base Bloco Bauru
-              </span>
+              Configurações
             </h2>
-            <p className="hidden text-xs text-slate-500 sm:block">
-              Alterações no WhatsApp remetente são salvas automaticamente no navegador.
-            </p>
           </div>
           <button
             type="button"
@@ -302,56 +300,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="no-scrollbar grid shrink-0 grid-cols-4 border-b border-slate-200 bg-slate-50 px-2 pt-2 sm:flex sm:gap-2 sm:overflow-x-auto sm:px-6 sm:pt-2.5">
+        <div className="grid shrink-0 grid-cols-4 border-b border-slate-200 bg-slate-50 px-2 pt-2 sm:px-6 sm:pt-2.5">
           <button
             type="button"
             onClick={() => setActiveTab("whatsapp")}
-            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm whitespace-nowrap ${
               activeTab === "whatsapp"
-                ? "border-blue-700 text-blue-700"
+                ? "border-[#008069] text-[#008069]"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span className="sm:hidden">WhatsApp</span>
-            <span className="hidden sm:inline">WhatsApp de Envio</span>
+            WhatsApp
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("templates")}
-            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm whitespace-nowrap ${
               activeTab === "templates"
-                ? "border-blue-700 text-blue-700"
+                ? "border-[#008069] text-[#008069]"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span className="sm:hidden">Textos</span>
-            <span className="hidden sm:inline">Mensagens Padrão</span>
+            Textos
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm whitespace-nowrap ${
               activeTab === "directory"
-                ? "border-blue-700 text-blue-700"
+                ? "border-[#008069] text-[#008069]"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span className="sm:hidden">Planilha</span>
-            <span className="hidden sm:inline">
-              Base Bloco Bauru ({directory.length})
-            </span>
+            Planilha
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("backup")}
-            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:px-3 sm:text-sm whitespace-nowrap ${
               activeTab === "backup"
-                ? "border-blue-700 text-blue-700"
+                ? "border-[#008069] text-[#008069]"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            <span className="sm:hidden">Backup</span>
-            <span className="hidden sm:inline">Backup e Restauração</span>
+            Backup
           </button>
         </div>
 
@@ -408,22 +400,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-bold text-[#111b21]">
-                          {sender.channelName.trim() || "Atendimento Web"}
-                        </p>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#008069] whitespace-nowrap">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          WhatsApp Business ativo
-                        </span>
-                      </div>
+                      <p className="truncate text-sm font-bold text-[#111b21]">
+                        {sender.channelName.trim() || "Atendimento Web"}
+                      </p>
                       <p className="font-mono text-xs font-medium text-emerald-900 tabular-nums">
                         {sender.senderWhatsapp.trim()
                           ? `+55 ${formatPhoneDisplay(sender.senderWhatsapp)}`
-                          : "Número ainda não informado"}
-                      </p>
-                      <p className="text-[11px] text-emerald-800/80">
-                        Salvo automaticamente · usado nos envios e no Relato Oficial
+                          : "Sem número configurado"}
                       </p>
                     </div>
                   </div>
@@ -446,12 +429,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {copiedWaLink ? (
                           <>
                             <Check className="h-3.5 w-3.5 text-[#008069]" />
-                            Link copiado
+                            Copiado
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" />
-                            Copiar link wa.me
+                            Copiar link
                           </>
                         )}
                       </button>
@@ -460,10 +443,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       href={avatarSrc}
                       download="atendimento-web-perfil.jpg"
                       className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap"
-                      title="Baixar imagem para usar como foto no WhatsApp Business"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Baixar foto
+                      Foto
                     </a>
                     {testWaLink && (
                       <a
@@ -473,25 +455,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        Abrir no WA Business
+                        Abrir
                       </a>
                     )}
                   </div>
                 </div>
-                {publicWaLink && (
-                  <p className="border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-900">
-                    Link direto do seu contato:{" "}
-                    <span className="font-mono font-medium select-all">
-                      {publicWaLink}
-                    </span>
-                  </p>
-                )}
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Nome do Contato / Canal no WhatsApp
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Nome do canal
                   </label>
                   <input
                     type="text"
@@ -503,19 +477,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       })
                     }
                     placeholder="Atendimento Web"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
+                    className="min-h-[42px] w-full rounded-xl border border-slate-200 px-3 py-2 text-base text-slate-900 focus:border-[#008069] focus:outline-none sm:text-sm"
                   />
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Aparece no topo do app, na importação de conversas e no Relato Oficial.
-                  </p>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Número de WhatsApp Business Remetente
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Número WhatsApp Business
                   </label>
-                  <div className="flex min-h-[44px] items-center overflow-hidden rounded-xl border border-slate-200 focus-within:border-blue-600 sm:min-h-0 sm:rounded-lg">
-                    <span className="border-r border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm font-medium text-slate-600 select-none">
+                  <div className="flex min-h-[42px] items-center overflow-hidden rounded-xl border border-slate-200 focus-within:border-[#008069]">
+                    <span className="border-r border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm font-medium text-slate-600 select-none">
                       +55
                     </span>
                     <input
@@ -529,36 +500,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         })
                       }
                       placeholder="(14) 99730-8626"
-                      className="w-full px-3 py-2.5 font-mono text-base text-slate-900 tabular-nums focus:outline-none sm:text-sm"
+                      className="w-full px-3 py-2 font-mono text-base text-slate-900 tabular-nums focus:outline-none sm:text-sm"
                     />
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Máscara automática (XX) XXXXX-XXXX. Exibido no cabeçalho do app.
-                  </p>
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
-                <label className="block text-xs font-semibold text-slate-800">
-                  Aplicativo usado para abrir os envios
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Abrir envios em
                 </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-3 gap-2">
                   {[
-                    {
-                      value: "business" as const,
-                      title: "WhatsApp Business",
-                      desc: "Padrão · Link universal confiável no Android e iPhone",
-                    },
-                    {
-                      value: "web" as const,
-                      title: "WhatsApp Web",
-                      desc: "Abre direto em web.whatsapp.com no navegador",
-                    },
-                    {
-                      value: "standard" as const,
-                      title: "WhatsApp Comum (wa.me)",
-                      desc: "Link universal padrão do aparelho",
-                    },
+                    { value: "business" as const, title: "WA Business" },
+                    { value: "web" as const, title: "WA Web" },
+                    { value: "standard" as const, title: "wa.me" },
                   ].map((opt) => {
                     const selected =
                       (sender.whatsappAppMode ?? "business") === opt.value;
@@ -572,16 +528,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             whatsappAppMode: opt.value,
                           })
                         }
-                        className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                        className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
                           selected
-                            ? "border-emerald-700 bg-emerald-50 text-emerald-950"
+                            ? "border-[#008069] bg-[#e7fce3] text-[#008069]"
                             : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                         }`}
                       >
-                        <div className="text-xs font-semibold">{opt.title}</div>
-                        <div className="mt-0.5 text-[11px] opacity-80">
-                          {opt.desc}
-                        </div>
+                        {opt.title}
                       </button>
                     );
                   })}
@@ -589,11 +542,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Assinatura padrão opcional (final das mensagens da Etapa 3)
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Assinatura (opcional)
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={sender.signature}
                   onChange={(e) =>
                     onUpdateSenderConfig({
@@ -601,44 +554,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       signature: e.target.value,
                     })
                   }
-                  placeholder="Ex.: Equipe de Atendimento · Igreja Universal Bloco Bauru"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  placeholder="Ex.: Atendimento Web · Bloco Bauru"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#008069] focus:outline-none"
                 />
               </div>
 
-              {/* WhatsApp Business Guide (No Meta API needed) */}
-              <div className="rounded-xl border border-[#00a884]/25 bg-[#e7fce3]/40 p-4 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <MessageCircle className="h-4 w-4 shrink-0 text-[#008069]" />
-                  <span className="text-xs font-semibold text-[#111b21]">
-                    Uso 100% gratuito com WhatsApp Business
-                  </span>
-                </div>
-                <ul className="space-y-1.5 text-[11px] leading-relaxed text-slate-700">
-                  <li>
-                    <strong>1. Mensagens enviadas:</strong> ao tocar em{" "}
-                    <em>Abrir no WhatsApp Business</em>, o app já abre a conversa preenchida e salva o envio no histórico automaticamente.
-                  </li>
-                  <li>
-                    <strong>2. Respostas recebidas:</strong> na conversa, toque em{" "}
-                    <em>Registrar resposta</em> para colar a mensagem (ou anexar a foto/print do pastor). O status e a nuvem atualizam na hora.
-                  </li>
-                  <li>
-                    <strong>3. Conversa inteira de uma vez:</strong> use o botão{" "}
-                    <em>Importar conversa</em> no topo do chat e envie o arquivo{" "}
-                    <strong>.txt</strong> exportado do WhatsApp Business (<em>Exportar conversa → Sem mídia</em>).
-                  </li>
-                </ul>
-                <p className="text-[11px] text-slate-500">
-                  O WhatsApp não permite que sites leiam mensagens privadas automaticamente sem API paga; por isso, esse modo mantém tudo gratuito e sem risco para o seu número.
-                </p>
-              </div>
-
-              <div className="flex justify-end border-t border-slate-100 pt-4">
+              <div className="flex justify-end border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg bg-blue-700 px-5 py-2 text-sm font-medium text-white hover:bg-blue-800"
+                  className="min-h-[40px] rounded-xl bg-[#008069] px-5 py-2 text-xs font-semibold text-white hover:bg-[#016a57]"
                 >
                   Concluir
                 </button>
@@ -648,36 +573,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           })()}
 
           {activeTab === "templates" && (
-            <div className="space-y-5">
-              <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
-                <p className="font-semibold">
-                  Textos padrão das mensagens da Etapa 3
-                </p>
-                <p className="mt-0.5 text-blue-900/90">
-                  Edite os textos abaixo se quiser usar outro modelo como padrão nos próximos atendimentos. Clique nas variáveis para inseri-las onde estiver o cursor.
-                </p>
-              </div>
-
+            <div className="space-y-4">
               {templatesSavedNotice && (
-                <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  <span>
-                    Textos padrão salvos no navegador e aplicados aos novos atendimentos.
-                  </span>
+                  <span>Textos salvos.</span>
                 </div>
               )}
 
               {/* Template 1: Pessoa Atendida (1º Contato) */}
-              <div className="space-y-2 rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      1. Mensagem para a Pessoa Atendida (1º Contato)
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Usada automaticamente ao iniciar o atendimento e no botão "1º Contato".
-                    </p>
-                  </div>
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    1º Contato (Pessoa)
+                  </h3>
                   <button
                     type="button"
                     onClick={() => {
@@ -719,7 +628,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }));
                         setTemplatesSavedNotice(false);
                       }}
-                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800"
+                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-[#008069] hover:bg-[#e7fce3]/60 hover:text-[#008069]"
                     >
                       {v.tag}
                     </button>
@@ -728,7 +637,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <textarea
                   ref={personWelcomeRef}
-                  rows={6}
+                  rows={5}
                   value={templateDraft.personWelcome}
                   onChange={(e) => {
                     setTemplateDraft((prev) => ({
@@ -737,21 +646,158 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }));
                     setTemplatesSavedNotice(false);
                   }}
+                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#008069] focus:outline-none"
+                />
+              </div>
+
+              {/* Template 2: Endereço e Horários (Pessoa) */}
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Endereço e Horários (Pessoa)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplateDraft((prev) => ({
+                        ...prev,
+                        personChurchAddress:
+                          DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+                      }));
+                      setTemplatesSavedNotice(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restaurar
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Variáveis:
+                  </span>
+                  {[
+                    { tag: "{nome}", label: "Primeiro nome" },
+                    { tag: "{igreja}", label: "Igreja" },
+                    { tag: "{endereco}", label: "Endereço completo" },
+                    { tag: "{maps}", label: "Link Google Maps" },
+                    { tag: "{horarios}", label: "Horários de atendimento" },
+                  ].map((v) => (
+                    <button
+                      key={v.tag}
+                      type="button"
+                      title={v.label}
+                      onClick={() => {
+                        const el = personAddressRef.current;
+                        const current = templateDraft.personChurchAddress;
+                        const pos = el?.selectionStart ?? current.length;
+                        const next =
+                          current.slice(0, pos) + v.tag + current.slice(pos);
+                        setTemplateDraft((prev) => ({
+                          ...prev,
+                          personChurchAddress: next,
+                        }));
+                        setTemplatesSavedNotice(false);
+                      }}
+                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800"
+                    >
+                      {v.tag}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  ref={personAddressRef}
+                  rows={6}
+                  value={templateDraft.personChurchAddress}
+                  onChange={(e) => {
+                    setTemplateDraft((prev) => ({
+                      ...prev,
+                      personChurchAddress: e.target.value,
+                    }));
+                    setTemplatesSavedNotice(false);
+                  }}
                   className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
-              {/* Template 2: Encaminhamento para o Pastor */}
-              <div className="space-y-2 rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      2. Mensagem de Encaminhamento para o Pastor
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Enviada ao pastor responsável ou escolhido na Etapa 2 / Etapa 3.
-                    </p>
-                  </div>
+              {/* Template 3: Cobrar Horário (Pessoa) */}
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Cobrar Horário (Pessoa)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplateDraft((prev) => ({
+                        ...prev,
+                        personConfirmTime: DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
+                      }));
+                      setTemplatesSavedNotice(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restaurar
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Variáveis:
+                  </span>
+                  {[
+                    { tag: "{nome}", label: "Primeiro nome" },
+                    { tag: "{igreja}", label: "Igreja" },
+                    { tag: "{endereco}", label: "Endereço" },
+                    { tag: "{cidade}", label: "Cidade" },
+                  ].map((v) => (
+                    <button
+                      key={v.tag}
+                      type="button"
+                      title={v.label}
+                      onClick={() => {
+                        const el = personConfirmTimeRef.current;
+                        const current = templateDraft.personConfirmTime;
+                        const pos = el?.selectionStart ?? current.length;
+                        const next =
+                          current.slice(0, pos) + v.tag + current.slice(pos);
+                        setTemplateDraft((prev) => ({
+                          ...prev,
+                          personConfirmTime: next,
+                        }));
+                        setTemplatesSavedNotice(false);
+                      }}
+                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800"
+                    >
+                      {v.tag}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  ref={personConfirmTimeRef}
+                  rows={4}
+                  value={templateDraft.personConfirmTime}
+                  onChange={(e) => {
+                    setTemplateDraft((prev) => ({
+                      ...prev,
+                      personConfirmTime: e.target.value,
+                    }));
+                    setTemplatesSavedNotice(false);
+                  }}
+                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-amber-600 focus:outline-none"
+                />
+              </div>
+
+              {/* Template 4: Encaminhamento para o Pastor */}
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Encaminhamento (Pastor)
+                  </h3>
                   <button
                     type="button"
                     onClick={() => {
@@ -764,7 +810,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    Restaurar Padrão
+                    Restaurar
                   </button>
                 </div>
 
@@ -796,7 +842,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }));
                         setTemplatesSavedNotice(false);
                       }}
-                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800"
+                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-[#008069] hover:bg-[#e7fce3]/60 hover:text-[#008069]"
                     >
                       {v.tag}
                     </button>
@@ -805,7 +851,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <textarea
                   ref={pastorReferralRef}
-                  rows={9}
+                  rows={7}
                   value={templateDraft.pastorReferral}
                   onChange={(e) => {
                     setTemplateDraft((prev) => ({
@@ -814,35 +860,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }));
                     setTemplatesSavedNotice(false);
                   }}
-                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#008069] focus:outline-none"
                 />
               </div>
 
-              {/* Template 3: Endereço da Igreja (opcional) */}
-              <div className="space-y-2 rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      3. Mensagem com Endereço da Igreja (botão "+ Endereço da Igreja")
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Usada quando você clica em "+ Endereço da Igreja" na Etapa 3.
-                    </p>
-                  </div>
+              {/* Template 5: Pedir Foto e Relato (Pastor) */}
+              <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Pedir Foto e Relato (Pastor)
+                  </h3>
                   <button
                     type="button"
                     onClick={() => {
                       setTemplateDraft((prev) => ({
                         ...prev,
-                        personChurchAddress:
-                          DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+                        pastorFollowUpPhoto:
+                          DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
                       }));
                       setTemplatesSavedNotice(false);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    Restaurar Padrão
+                    Restaurar
                   </button>
                 </div>
 
@@ -851,29 +892,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Variáveis:
                   </span>
                   {[
-                    { tag: "{nome}", label: "Primeiro nome" },
+                    { tag: "{pastor}", label: "Nome do pastor" },
+                    { tag: "{nome}", label: "Pessoa atendida" },
                     { tag: "{igreja}", label: "Igreja" },
-                    { tag: "{endereco}", label: "Endereço completo" },
-                    { tag: "{maps}", label: "Link Google Maps" },
-                    { tag: "{horarios}", label: "Horários de cultos" },
+                    { tag: "{cidade}", label: "Cidade" },
                   ].map((v) => (
                     <button
                       key={v.tag}
                       type="button"
                       title={v.label}
                       onClick={() => {
-                        const el = personAddressRef.current;
-                        const current = templateDraft.personChurchAddress;
+                        const el = pastorFollowUpRef.current;
+                        const current = templateDraft.pastorFollowUpPhoto;
                         const pos = el?.selectionStart ?? current.length;
                         const next =
                           current.slice(0, pos) + v.tag + current.slice(pos);
                         setTemplateDraft((prev) => ({
                           ...prev,
-                          personChurchAddress: next,
+                          pastorFollowUpPhoto: next,
                         }));
                         setTemplatesSavedNotice(false);
                       }}
-                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800"
+                      className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-800"
                     >
                       {v.tag}
                     </button>
@@ -881,29 +921,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <textarea
-                  ref={personAddressRef}
-                  rows={8}
-                  value={templateDraft.personChurchAddress}
+                  ref={pastorFollowUpRef}
+                  rows={4}
+                  value={templateDraft.pastorFollowUpPhoto}
                   onChange={(e) => {
                     setTemplateDraft((prev) => ({
                       ...prev,
-                      personChurchAddress: e.target.value,
+                      pastorFollowUpPhoto: e.target.value,
                     }));
                     setTemplatesSavedNotice(false);
                   }}
-                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="custom-scrollbar w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-violet-600 focus:outline-none"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={() => {
-                    const restored = {
+                    const restored: Required<MessageTemplates> = {
                       personWelcome: DEFAULT_PERSON_WELCOME_TEMPLATE,
                       personChurchAddress:
                         DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+                      personConfirmTime: DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
                       pastorReferral: DEFAULT_PASTOR_REFERRAL_TEMPLATE,
+                      pastorFollowUpPhoto:
+                        DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
                     };
                     setTemplateDraft(restored);
                     onUpdateSenderConfig({
@@ -912,17 +955,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     });
                     setTemplatesSavedNotice(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Restaurar Todos os Padrões Originais
+                  Restaurar todos
                 </button>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      const nextTemplates: MessageTemplates = {
+                      const nextTemplates: Required<MessageTemplates> = {
                         personWelcome: templateDraft.personWelcome.trim()
                           ? templateDraft.personWelcome
                           : DEFAULT_PERSON_WELCOME_TEMPLATE,
@@ -930,9 +973,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           templateDraft.personChurchAddress.trim()
                             ? templateDraft.personChurchAddress
                             : DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
+                        personConfirmTime: templateDraft.personConfirmTime.trim()
+                          ? templateDraft.personConfirmTime
+                          : DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
                         pastorReferral: templateDraft.pastorReferral.trim()
                           ? templateDraft.pastorReferral
                           : DEFAULT_PASTOR_REFERRAL_TEMPLATE,
+                        pastorFollowUpPhoto:
+                          templateDraft.pastorFollowUpPhoto.trim()
+                            ? templateDraft.pastorFollowUpPhoto
+                            : DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
                       };
                       setTemplateDraft(nextTemplates);
                       onUpdateSenderConfig({
@@ -941,17 +991,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       });
                       setTemplatesSavedNotice(true);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#008069] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57]"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    Salvar Textos Padrão
+                    Salvar textos
                   </button>
                   <button
                     type="button"
                     onClick={onClose}
-                    className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800"
+                    className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    Concluir
+                    Fechar
                   </button>
                 </div>
               </div>
@@ -959,17 +1009,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {activeTab === "directory" && (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {settings.directorySourceLabel ||
-                      BLOCO_BAURU_DIRECTORY_LABEL}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Fonte exclusiva usada na Etapa 2 para localizar igreja, endereço, horários e pastor.
-                  </p>
-                </div>
+            <div className="space-y-3.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {settings.directorySourceLabel ||
+                    BLOCO_BAURU_DIRECTORY_LABEL}
+                </h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1051,7 +1096,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex items-center gap-2">
                     <Link2 className="h-4 w-4 shrink-0 text-blue-700" />
                     <span className="text-xs font-semibold text-slate-900">
-                      Atualização automática (Google Sheets / Drive)
+                      Google Sheets / Drive
                     </span>
                   </div>
                   {settings.directorySheetUrl && (
@@ -1068,10 +1113,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </span>
                   )}
                 </div>
-
-                <p className="text-[11px] leading-relaxed text-slate-600">
-                  Cole o link compartilhado da planilha (&ldquo;Qualquer pessoa com o link pode ver&rdquo;). O app verifica e atualiza automaticamente ao abrir, ao voltar para o app e a cada 5 minutos.
-                </p>
 
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
@@ -1276,12 +1317,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900">
-                        Nuvem em Tempo Real (retenção de 1 ano / 365 dias)
+                        Nuvem (Google)
                       </h3>
-                      <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                      <p className="mt-0.5 text-xs text-slate-600">
                         {cloudUserEmail
-                          ? `Sincronização em tempo real ativa para ${cloudUserEmail}. Continue o mesmo atendimento em outro celular de onde parou — histórico e relatos ficam salvos por pelo menos 1 ano (365 dias).`
-                          : "Conecte sua conta Google para sincronizar atendimentos em tempo real entre vários celulares e manter todo o histórico salvo na nuvem por pelo menos 1 ano (365 dias)."}
+                          ? cloudUserEmail
+                          : "Conecte sua conta para sincronizar entre aparelhos."}
                       </p>
                     </div>
                   </div>
@@ -1295,20 +1336,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 {cloudUserEmail ? (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
                       <span>
                         <strong className="text-slate-900">{totalAtendimentosCount}</strong>{" "}
                         {totalAtendimentosCount === 1
-                          ? "atendimento salvo"
-                          : "atendimentos salvos"}{" "}
-                        ·{" "}
-                        <strong className="text-slate-900">{olderThan90DaysCount}</strong>{" "}
-                        com mais de 1 ano
+                          ? "atendimento"
+                          : "atendimentos"}
                       </span>
                       {lastCloudSyncAt && (
                         <span className="tabular-nums text-slate-500">
-                          Última sincronização:{" "}
                           {new Date(lastCloudSyncAt).toLocaleString("pt-BR")}
                         </span>
                       )}
@@ -1319,79 +1356,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         disabled={isSyncingCloud || !onCloudSyncNow}
                         onClick={onCloudSyncNow}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 sm:min-h-0"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-60"
                       >
                         {isSyncingCloud ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
                           <RefreshCw className="h-3.5 w-3.5" />
                         )}
-                        {isSyncingCloud ? "Sincronizando..." : "Sincronizar Agora"}
+                        {isSyncingCloud ? "Sincronizando..." : "Sincronizar"}
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={
-                          isSyncingCloud ||
-                          olderThan90DaysCount === 0 ||
-                          !onPruneOlderThan90Days
-                        }
-                        onClick={onPruneOlderThan90Days}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-0"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-slate-500" />
-                        Limpar com +1 ano ({olderThan90DaysCount})
-                      </button>
+                      {olderThan90DaysCount > 0 && onPruneOlderThan90Days && (
+                        <button
+                          type="button"
+                          disabled={isSyncingCloud}
+                          onClick={onPruneOlderThan90Days}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-slate-500" />
+                          Limpar +1 ano ({olderThan90DaysCount})
+                        </button>
+                      )}
 
                       <button
                         type="button"
                         disabled={isSyncingCloud || !onCloudSignOut}
                         onClick={onCloudSignOut}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 sm:ml-auto sm:min-h-0"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 sm:ml-auto"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         Sair
                       </button>
                     </div>
-
-                    <p className="text-[11px] leading-relaxed text-slate-500">
-                      Nada é apagado automaticamente antes de 1 ano (365 dias). Prints e fotos anexadas permanecem salvos localmente no aparelho para manter a nuvem rápida.
-                    </p>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={cloudAuthReady === false || isSyncingCloud || !onCloudSignIn}
-                      onClick={onCloudSignIn}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 sm:min-h-0"
-                    >
-                      {isSyncingCloud ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Cloud className="h-3.5 w-3.5" />
-                      )}
-                      Entrar com Google e Ativar Nuvem (1 ano)
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={cloudAuthReady === false || isSyncingCloud || !onCloudSignIn}
+                    onClick={onCloudSignIn}
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-60"
+                  >
+                    {isSyncingCloud ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Cloud className="h-3.5 w-3.5" />
+                    )}
+                    Entrar com Google
+                  </button>
                 )}
               </div>
 
-              {/* Atendimentos Guardados na Nuvem (retirados da tela após finalizados) */}
-              <div className="rounded-xl border border-[#00a884]/25 bg-[#e7fce3]/35 p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-start gap-2.5">
-                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#00a884]/30 bg-white text-[#008069]">
+              {/* Atendimentos Guardados na Nuvem */}
+              <div className="rounded-xl border border-[#00a884]/25 bg-[#e7fce3]/35 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#00a884]/30 bg-white text-[#008069]">
                       <Archive className="h-4 w-4" />
                     </div>
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        Atendimentos Guardados ({archivedAtendimentos.length})
-                      </h3>
-                      <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                        Atendimentos finalizados que foram retirados da tela principal. Ficam guardados na nuvem para baixar ou restaurar quando quiser.
-                      </p>
-                    </div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Guardados ({archivedAtendimentos.length})
+                    </h3>
                   </div>
                   {archivedAtendimentos.length > 0 && onDownloadAllArchived && (
                     <button
@@ -1428,10 +1452,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {archivedAtendimentos.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-[#00a884]/30 bg-white/80 px-3.5 py-3 text-xs text-slate-500">
-                    Nenhum atendimento guardado ainda. Quando um atendimento estiver finalizado (após o relato do pastor), toque em{" "}
-                    <strong className="text-slate-700">Guardar atendimento</strong>{" "}
-                    para retirá-lo da tela e mantê-lo aqui.
+                  <p className="rounded-lg border border-dashed border-[#00a884]/30 bg-white/80 px-3 py-2.5 text-xs text-slate-500">
+                    Nenhum atendimento guardado ainda.
                   </p>
                 ) : (
                   <div className="custom-scrollbar max-h-72 space-y-2 overflow-y-auto pr-0.5">
@@ -1547,56 +1569,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
-              <p className="text-sm text-slate-600">
-                Além da nuvem, todos os atendimentos, prints anexados, mensagens e configurações continuam salvos no armazenamento local deste navegador. Exporte uma cópia de segurança (.json) sempre que desejar.
-              </p>
-
               {backupMessage && (
-                <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+                <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                   <span>{backupMessage}</span>
                 </div>
               )}
 
               {backupError && (
-                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
                   <span>{backupError}</span>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-5">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Exportar Backup Completo
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Gera um arquivo .json com todos os atendimentos, base de igrejas e WhatsApp configurado.
-                  </p>
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Backup local (.json)
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={onExportBackup}
-                    className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800"
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57]"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Baixar Backup (.json)
+                    Exportar
                   </button>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 p-5">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Importar / Restaurar Backup
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Restaura os dados de um arquivo .json exportado anteriormente.
-                  </p>
                   <button
                     type="button"
                     onClick={() => backupFileInputRef.current?.click()}
-                    className="mt-4 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    Selecionar Arquivo de Backup
+                    Importar
                   </button>
                   <input
                     ref={backupFileInputRef}

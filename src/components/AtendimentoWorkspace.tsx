@@ -152,7 +152,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [personTemplateKind, setPersonTemplateKind] = useState<
-    "welcome" | "address" | "custom"
+    "welcome" | "address" | "confirm-time" | "custom"
   >("welcome");
   const [pastorTemplateKind, setPastorTemplateKind] = useState<
     "referral" | "followup" | "custom"
@@ -174,11 +174,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     atendimento.selectedChurch?.serviceHours ?? ""
   );
 
-  // Etapa 4 report AI organizing state (tucked inside collapsible toggle)
-  const [showAiReportPanel, setShowAiReportPanel] = useState(false);
+  // Etapa 4 report auto-generation & refinement state
   const [isOrganizingReport, setIsOrganizingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
-  const [isDraggingReport, setIsDraggingReport] = useState(false);
+  const [autoReportMeta, setAutoReportMeta] = useState<{
+    outcome: string;
+    outcomeLabel: string;
+    photoNote: string;
+  } | null>(null);
 
   const reportFileInputRef = useRef<HTMLInputElement>(null);
   const atendimentoRef = useRef<Atendimento>(atendimento);
@@ -211,9 +214,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     setShowFullDirectory(false);
     setFullDirFilter("");
     setCustomHoursDraft(atendimento.selectedChurch?.serviceHours ?? "");
-    setShowAiReportPanel(false);
     setReportError(null);
     setIsOrganizingReport(false);
+    setAutoReportMeta(null);
     setIsChatFocused(false);
   }, [atendimento.id]);
 
@@ -482,35 +485,47 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     });
   };
 
-  const handleOrganizeReport = async (overrideImage?: {
-    dataUrl: string;
-    fileName: string;
-  }) => {
-    const imgUrl = overrideImage?.dataUrl ?? atendimento.reportScreenshotDataUrl;
-    const rawText = atendimento.rawConversationText.trim();
-
-    if (!imgUrl && !rawText) {
-      // Just rebuild structured report from Etapa 1-3 fields
-      applySyncedUpdates({
-        reportCustom: false,
-        organizedSummary:
-          atendimento.organizedSummary.trim() || atendimento.initialSummary,
-      });
-      return;
-    }
+  const handleOrganizeReport = async (
+    overrideImage?: {
+      dataUrl: string;
+      fileName: string;
+    },
+    mode: "auto" | "refine" = "auto"
+  ) => {
+    const latest = atendimentoRef.current;
+    const pastorThreadPhotoNow = getLatestPastorPhoto(latest.pastorThread);
+    const imgUrl = overrideImage?.dataUrl ?? latest.reportScreenshotDataUrl;
+    const hasAnyPhoto = Boolean(pastorThreadPhotoNow || imgUrl);
+    const pastorReportNow = extractPastorReportFromThread(latest.pastorThread);
+    const personTranscript = formatThreadTranscript({
+      personThread: latest.personThread,
+      personName: latest.personName,
+    });
+    const pastorTranscript = formatThreadTranscript({
+      pastorThread: latest.pastorThread,
+      pastorName: selectedPastorContact?.pastorName,
+    });
+    const userNotes = latest.organizedSummary.trim();
+    const rawText = latest.rawConversationText.trim();
 
     setIsOrganizingReport(true);
     setReportError(null);
     try {
-      const mimeMatch = imgUrl?.match(/^data:(image\/[a-zA-Z+]+);base64,/);
+      const mimeMatch = overrideImage?.dataUrl?.match(
+        /^data:(image\/[a-zA-Z+]+);base64,/
+      );
       const mimeType = mimeMatch?.[1] ?? "image/png";
 
-      const pastorResolved = atendimento.selectedChurch
-        ? resolvePastorContact(atendimento.selectedChurch, directory)
+      const pastorResolved = latest.selectedChurch
+        ? resolvePastorContact(latest.selectedChurch, directory)
         : null;
 
       const { ok, data } = await safeFetchJson<{
+        outcome?: string;
+        outcomeLabel?: string;
         summary?: string;
+        pastorHighlights?: string;
+        photoNote?: string;
         detectedPersonName?: string;
         detectedPhone?: string;
         detectedCityNeighborhood?: string;
@@ -519,23 +534,31 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          imageBase64: imgUrl || "",
+          mode,
+          imageBase64: overrideImage?.dataUrl || "",
           mimeType,
           rawText,
           context: {
-            personName: atendimento.personName,
-            personPhone: atendimento.personPhone,
+            personName: latest.personName,
+            personPhone: latest.personPhone,
             cityNeighborhood: cityNeighborhoodDisplay,
-            churchName: atendimento.selectedChurch?.church,
-            pastorName: pastorResolved?.pastorName,
-            initialSummary: atendimento.initialSummary,
+            churchName: latest.selectedChurch?.church,
+            pastorName:
+              selectedPastorContact?.pastorName || pastorResolved?.pastorName,
+            status: latest.status,
+            initialSummary: latest.initialSummary,
+            personTranscript,
+            pastorTranscript,
+            pastorReport: pastorReportNow,
+            userNotes,
+            hasPhoto: hasAnyPhoto,
           },
         }),
       });
 
       if (!ok) {
         throw new Error(
-          data.error || "Não foi possível organizar o relato automaticamente."
+          data.error || "Não foi possível gerar o relato automático."
         );
       }
 
@@ -543,12 +566,48 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         data.suggestedStatus as AtendimentoStatus
       )
         ? (data.suggestedStatus as AtendimentoStatus)
-        : atendimento.status;
+        : latest.status;
 
       const nextSummary =
         data.summary?.trim() ||
-        atendimento.organizedSummary.trim() ||
-        atendimento.initialSummary;
+        latest.organizedSummary.trim() ||
+        latest.initialSummary;
+
+      const nextPastorHighlight =
+        data.pastorHighlights?.trim() || pastorReportNow;
+      const nextOutcome = data.outcome?.trim() || "";
+      const nextOutcomeLabel = data.outcomeLabel?.trim() || "";
+      const nextPhotoNote = data.photoNote?.trim() || "";
+
+      setAutoReportMeta(
+        nextOutcome || nextOutcomeLabel
+          ? {
+              outcome: nextOutcome,
+              outcomeLabel: nextOutcomeLabel,
+              photoNote: nextPhotoNote,
+            }
+          : null
+      );
+
+      const formattedReport = buildOfficialWhatsappReport({
+        createdAt: latest.createdAt,
+        personName: latest.personName.trim() || data.detectedPersonName || "",
+        personPhone:
+          latest.personPhone.trim() ||
+          (data.detectedPhone ? formatPhoneMask(data.detectedPhone) : ""),
+        cityNeighborhood:
+          cityNeighborhoodDisplay || data.detectedCityNeighborhood || "",
+        church: latest.selectedChurch,
+        selectedPastor: latest.selectedPastorOverride,
+        summary: nextSummary,
+        pastorReport: nextPastorHighlight,
+        hasPastorPhoto: hasAnyPhoto,
+        outcomeLabel: nextOutcomeLabel || undefined,
+        photoNote: nextPhotoNote || undefined,
+        status: validStatus,
+        senderConfig,
+        directory,
+      });
 
       applySyncedUpdates({
         ...(overrideImage
@@ -557,23 +616,24 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               reportScreenshotFileName: overrideImage.fileName,
             }
           : {}),
-        personName: atendimento.personName.trim() || data.detectedPersonName || "",
+        personName: latest.personName.trim() || data.detectedPersonName || "",
         personPhone:
-          atendimento.personPhone.trim() ||
+          latest.personPhone.trim() ||
           (data.detectedPhone ? formatPhoneMask(data.detectedPhone) : ""),
         personLocationQuery:
-          atendimento.personLocationQuery.trim() ||
+          latest.personLocationQuery.trim() ||
           data.detectedCityNeighborhood ||
           "",
         organizedSummary: nextSummary,
+        formattedWhatsappReport: formattedReport,
         status: validStatus,
-        reportCustom: false,
+        reportCustom: true,
       });
     } catch (err) {
       setReportError(
         err instanceof Error
           ? err.message
-          : "Erro ao organizar relato da conversa."
+          : "Erro ao gerar o relato automático."
       );
       if (overrideImage) {
         applySyncedUpdates({
@@ -822,33 +882,71 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   const progress = getAtendimentoProgress(atendimento);
   const canArchive = progress.key === "finalizado" && Boolean(onArchive);
 
+  const isCompactMobile =
+    atendimento.activeStep === 3 || atendimento.activeStep === 4;
+
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden bg-[#f0f2f5]">
       {/* Slim WhatsApp-style Workspace Header */}
-      <div className="shrink-0 border-b border-[#e9edef] bg-white px-3 py-1.5 sm:px-5 sm:py-2.5 pt-safe">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+      <div
+        className={`shrink-0 border-b border-[#e9edef] bg-white pt-safe ${
+          isCompactMobile
+            ? "px-2 py-1 sm:px-5 sm:py-2"
+            : "px-3 py-1.5 sm:px-5 sm:py-2.5"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={onBackMobile}
               aria-label="Voltar para lista"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] hover:bg-[#f0f2f5] lg:hidden"
+              className={`inline-flex shrink-0 items-center justify-center rounded-full text-[#54656f] hover:bg-[#f0f2f5] lg:hidden ${
+                isCompactMobile ? "h-8 w-8" : "h-9 w-9"
+              }`}
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className={isCompactMobile ? "h-4 w-4" : "h-5 w-5"} />
             </button>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate text-[15px] font-semibold text-[#111b21] sm:text-base">
+              <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                <h1
+                  className={`truncate font-semibold text-[#111b21] sm:max-w-none sm:text-base ${
+                    isCompactMobile
+                      ? "max-w-[44%] shrink-0 text-[14px]"
+                      : "text-[15px]"
+                  }`}
+                >
                   {atendimento.personName.trim() || "Novo Atendimento"}
                 </h1>
+                {isCompactMobile && (
+                  <>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-semibold leading-none sm:hidden ${progress.badgeClass}`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${progress.dotClass}`}
+                      />
+                      {progress.shortLabel}
+                    </span>
+                    {atendimento.selectedChurch?.church && (
+                      <span className="min-w-0 truncate text-[10px] font-medium text-[#667781] sm:hidden">
+                        {atendimento.selectedChurch.church}
+                      </span>
+                    )}
+                  </>
+                )}
                 {atendimento.personPhone.trim() && (
                   <span className="hidden font-mono text-xs text-[#667781] tabular-nums sm:inline">
                     {formatPhoneDisplay(atendimento.personPhone)}
                   </span>
                 )}
               </div>
-              <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden">
+              <div
+                className={`mt-0.5 items-center gap-1.5 overflow-hidden ${
+                  isCompactMobile ? "hidden sm:flex" : "flex"
+                }`}
+              >
                 <span
                   className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${progress.badgeClass}`}
                 >
@@ -868,7 +966,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {/* Keep manual status select on desktop or steps 1/4 so mobile chat header stays spacious */}
+            {/* Keep manual status select on desktop or steps 1/2 so mobile chat & report headers stay spacious */}
             <select
               aria-label="Status do atendimento"
               value={atendimento.status}
@@ -878,8 +976,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 })
               }
               className={`${
-                atendimento.activeStep === 3 ? "hidden sm:block" : "block"
-              } min-h-[36px] max-w-[110px] rounded-lg border border-[#d1d7db] bg-white px-2 py-1 text-[11px] font-medium text-[#111b21] focus:border-[#008069] focus:outline-none sm:min-h-[34px] sm:max-w-none sm:text-xs`}
+                isCompactMobile ? "hidden sm:block" : "block"
+              } min-h-[34px] max-w-[110px] rounded-lg border border-[#d1d7db] bg-white px-2 py-1 text-[11px] font-medium text-[#111b21] focus:border-[#008069] focus:outline-none sm:max-w-none sm:text-xs`}
             >
               {ATENDIMENTO_STATUSES.map((st) => (
                 <option key={st} value={st}>
@@ -889,18 +987,18 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             </select>
 
             {confirmDelete ? (
-              <div className="flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1">
+              <div className="flex items-center gap-1 rounded-lg bg-red-50 px-1.5 py-0.5 sm:px-2 sm:py-1">
                 <button
                   type="button"
                   onClick={() => onDelete(atendimento.id)}
-                  className="min-h-[32px] rounded bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
+                  className="min-h-[28px] rounded bg-red-600 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-red-700 sm:min-h-[32px] sm:px-2.5 sm:text-[11px]"
                 >
                   Excluir
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="min-h-[32px] rounded px-2 py-0.5 text-[11px] text-[#54656f] hover:bg-white"
+                  className="min-h-[28px] rounded px-1.5 py-0.5 text-[10.5px] text-[#54656f] hover:bg-white sm:min-h-[32px] sm:px-2 sm:text-[11px]"
                 >
                   Não
                 </button>
@@ -909,7 +1007,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#8696a0] hover:bg-red-50 hover:text-red-600 sm:h-8 sm:w-8"
+                className={`inline-flex items-center justify-center rounded-full text-[#8696a0] hover:bg-red-50 hover:text-red-600 sm:h-8 sm:w-8 ${
+                  isCompactMobile ? "h-8 w-8" : "h-9 w-9"
+                }`}
                 title="Excluir atendimento"
                 aria-label="Excluir atendimento"
               >
@@ -922,7 +1022,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         {/* Clean 4-step segmented tabs (auto-hidden on mobile while typing in chat) */}
         <nav
           aria-label="Etapas do atendimento"
-          className={`mt-1.5 grid-cols-4 gap-1 sm:mt-2 sm:gap-1.5 ${
+          className={`grid-cols-4 gap-1 sm:mt-1.5 sm:gap-1.5 ${
+            isCompactMobile ? "mt-1" : "mt-1.5"
+          } ${
             atendimento.activeStep === 3 && isChatFocused
               ? "hidden lg:grid"
               : "grid"
@@ -936,7 +1038,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 key={item.step}
                 type="button"
                 onClick={() => applySyncedUpdates({ activeStep: item.step })}
-                className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-colors sm:min-h-[36px] sm:px-2 sm:py-1.5 sm:text-xs whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1 whitespace-nowrap font-semibold transition-colors sm:min-h-[32px] sm:rounded-lg sm:px-2 sm:py-1 sm:text-xs ${
+                  isCompactMobile
+                    ? "min-h-[26px] rounded-md px-1 py-0.5 text-[10px]"
+                    : "min-h-[30px] rounded-lg px-1.5 py-0.5 text-[11px]"
+                } ${
                   isActive
                     ? "bg-[#008069] text-white"
                     : isDone
@@ -944,12 +1050,13 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e9edef]"
                 }`}
               >
-                <span className="truncate">
+                <span className="truncate sm:hidden">{item.mobileTitle}</span>
+                <span className="hidden truncate sm:inline">
                   {item.step}. {item.mobileTitle}
                 </span>
                 {item.step === 3 && totalUnreadReplies > 0 && (
                   <span
-                    className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                    className={`inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums sm:h-4 sm:min-w-[16px] sm:text-[10px] ${
                       isActive
                         ? "bg-white text-[#008069]"
                         : "bg-[#25d366] text-white"
@@ -1647,51 +1754,25 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           {/* ================= ETAPA 3 (Full-screen WhatsApp-like chat, no outer scroll) ================= */}
           {atendimento.activeStep === 3 && (
             <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {/* Quiet 1-line toolbar: desktop only unless no church is chosen on mobile */}
-              <div
-                className={`shrink-0 items-center justify-between gap-2 border-b border-[#e9edef] bg-white px-3 py-1.5 text-[11px] text-[#667781] sm:px-5 ${
-                  !atendimento.selectedChurch && !isChatFocused
-                    ? "flex"
-                    : "hidden lg:flex"
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2 truncate">
-                  <span className="font-medium text-[#008069]">
-                    WhatsApp Business
-                  </span>
-                  {!atendimento.selectedChurch && (
-                    <button
-                      type="button"
-                      onClick={() => applySyncedUpdates({ activeStep: 2 })}
-                      className="font-semibold text-amber-700 hover:underline whitespace-nowrap"
-                    >
-                      · Escolher igreja
-                    </button>
-                  )}
-                </div>
-                <div className="hidden shrink-0 items-center gap-3 lg:flex">
+              {/* Minimal reminder only when no church is selected yet */}
+              {!atendimento.selectedChurch && !isChatFocused && (
+                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-amber-200/70 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-900 sm:px-5">
+                  <span>Nenhuma igreja selecionada.</span>
                   <button
                     type="button"
-                    onClick={() => onOpenSettings("templates")}
-                    className="font-medium text-[#008069] hover:underline whitespace-nowrap"
+                    onClick={() => applySyncedUpdates({ activeStep: 2 })}
+                    className="font-semibold text-[#008069] hover:underline whitespace-nowrap"
                   >
-                    Textos
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenSettings("whatsapp")}
-                    className="font-medium text-[#54656f] hover:text-[#111b21] hover:underline whitespace-nowrap"
-                  >
-                    Config
+                    Escolher igreja
                   </button>
                 </div>
-              </div>
+              )}
 
-              {/* Mobile-only Pessoa / Pastor Segmented Switcher (auto-collapses while typing) */}
+              {/* Mobile-only Pessoa / Pastor Segmented Switcher (compact, collapses while typing) */}
               <div
                 role="tablist"
                 aria-label="Selecionar conversa"
-                className={`shrink-0 grid-cols-2 gap-1 border-b border-[#e9edef] bg-white p-1.5 lg:hidden ${
+                className={`shrink-0 grid-cols-2 gap-1 border-b border-[#e9edef] bg-white px-2 py-0.5 lg:hidden ${
                   isChatFocused ? "hidden" : "grid"
                 }`}
               >
@@ -1700,16 +1781,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   role="tab"
                   aria-selected={mobileChannel === "person"}
                   onClick={() => setMobileChannel("person")}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[26px] items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
                     mobileChannel === "person"
                       ? "bg-[#e7fce3] text-[#008069]"
                       : "text-[#54656f]"
                   }`}
                 >
-                  <User className="h-3.5 w-3.5" />
+                  <User className="h-3 w-3 shrink-0" />
                   <span className="truncate">Pessoa</span>
                   {(atendimento.unreadPersonCount ?? 0) > 0 && (
-                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[10px] font-bold text-white tabular-nums">
+                    <span className="inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[9.5px] font-bold text-white tabular-nums">
                       {atendimento.unreadPersonCount}
                     </span>
                   )}
@@ -1719,16 +1800,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   role="tab"
                   aria-selected={mobileChannel === "pastor"}
                   onClick={() => setMobileChannel("pastor")}
-                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[26px] items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
                     mobileChannel === "pastor"
                       ? "bg-[#e7fce3] text-[#008069]"
                       : "text-[#54656f]"
                   }`}
                 >
-                  <UserCheck className="h-3.5 w-3.5" />
+                  <UserCheck className="h-3 w-3 shrink-0" />
                   <span className="truncate">Pastor</span>
                   {(atendimento.unreadPastorCount ?? 0) > 0 && (
-                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[10px] font-bold text-white tabular-nums">
+                    <span className="inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[9.5px] font-bold text-white tabular-nums">
                       {atendimento.unreadPastorCount}
                     </span>
                   )}
@@ -1760,11 +1841,21 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   }}
                   whatsAppLink={personWhatsAppLink}
                   senderNameHint={senderConfig.channelName}
+                  activeQuickActionId={
+                    !atendimento.personMessage.trim()
+                      ? null
+                      : !atendimento.personMessageCustom
+                        ? "welcome"
+                        : personTemplateKind === "custom"
+                          ? null
+                          : personTemplateKind
+                  }
                   quickActions={[
                     {
                       id: "welcome",
                       label: "1º Contato",
                       icon: "refresh",
+                      activeColor: "emerald",
                       onClick: () => {
                         setPersonTemplateKind("welcome");
                         applySyncedUpdates({
@@ -1781,9 +1872,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       ? [
                           {
                             id: "address",
-                            label: "+ Endereço da Igreja",
+                            label: "Endereço",
                             icon: "map" as const,
-                            variant: "blue" as const,
+                            activeColor: "blue" as const,
                             onClick: () => {
                               setPersonTemplateKind("address");
                               applySyncedUpdates({
@@ -1800,10 +1891,11 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       : []),
                     {
                       id: "confirm-time",
-                      label: "Confirmar Horário",
+                      label: "Horário",
                       icon: "clock",
+                      activeColor: "amber",
                       onClick: () => {
-                        setPersonTemplateKind("custom");
+                        setPersonTemplateKind("confirm-time");
                         applySyncedUpdates({
                           personMessageCustom: true,
                           personMessage: buildPersonConfirmTimeMessage({
@@ -1815,47 +1907,6 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       },
                     },
                   ]}
-                  onSaveAsDefaultTemplate={() => {
-                    const currentTemplates =
-                      resolveEffectiveTemplates(senderConfig);
-                    const extracted =
-                      personTemplateKind === "address"
-                        ? extractPersonChurchAddressTemplate({
-                            message: atendimento.personMessage,
-                            personName: atendimento.personName,
-                            church: atendimento.selectedChurch,
-                            senderConfig,
-                          })
-                        : extractPersonWelcomeTemplate({
-                            message: atendimento.personMessage,
-                            personName: atendimento.personName,
-                            church: atendimento.selectedChurch,
-                            senderConfig,
-                          });
-                    const nextSenderConfig: SenderConfig = {
-                      ...senderConfig,
-                      templates: {
-                        ...currentTemplates,
-                        ...(personTemplateKind === "address"
-                          ? { personChurchAddress: extracted }
-                          : { personWelcome: extracted }),
-                      },
-                    };
-                    onUpdateSenderConfig(nextSenderConfig);
-                    applySyncedUpdates(
-                      {
-                        personMessageCustom: personTemplateKind === "address",
-                      },
-                      nextSenderConfig
-                    );
-                    setSavedTemplateKey("person");
-                    window.setTimeout(() => {
-                      setSavedTemplateKey((prev) =>
-                        prev === "person" ? null : prev
-                      );
-                    }, 2500);
-                  }}
-                  templateSavedFeedback={savedTemplateKey === "person"}
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("person", msg, clearDraft)
                   }
@@ -1911,13 +1962,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   senderNameHint={senderConfig.channelName}
                   headerExtra={
                     selectedChurchPastorOptions.length > 1 ? (
-                      <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 space-y-1.5">
-                        <label className="block text-[11px] font-semibold text-blue-950">
-                          {isCatedralBauru(atendimento.selectedChurch)
-                            ? `Catedral de Bauru · Escolher pastor (${selectedChurchPastorOptions.length} disponíveis):`
-                            : `Escolher pastor (${selectedChurchPastorOptions.length} disponíveis):`}
+                      <div className="flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/70 px-2 py-1 sm:block sm:space-y-1 sm:rounded-lg sm:p-2">
+                        <label className="shrink-0 text-[10px] font-semibold text-blue-950 sm:block sm:text-[11px]">
+                          <span className="sm:hidden">Pastor:</span>
+                          <span className="hidden sm:inline">
+                            {isCatedralBauru(atendimento.selectedChurch)
+                              ? `Catedral de Bauru · Escolher pastor (${selectedChurchPastorOptions.length} disponíveis):`
+                              : `Escolher pastor (${selectedChurchPastorOptions.length} disponíveis):`}
+                          </span>
                         </label>
                         <select
+                          aria-label="Escolher pastor"
                           value={
                             atendimento.selectedPastorOverride?.id ??
                             selectedChurchPastorOptions[0]?.id ??
@@ -1929,7 +1984,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                             );
                             if (picked) handleSelectPastorOption(picked);
                           }}
-                          className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+                          className="min-w-0 flex-1 rounded-md border border-blue-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-900 focus:border-blue-600 focus:outline-none sm:w-full sm:rounded-lg sm:px-2.5 sm:py-1.5 sm:text-xs"
                         >
                           {selectedChurchPastorOptions.map((opt) => (
                             <option key={opt.id} value={opt.id}>
@@ -1941,11 +1996,21 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       </div>
                     ) : undefined
                   }
+                  activeQuickActionId={
+                    !atendimento.pastorMessage.trim()
+                      ? null
+                      : !atendimento.pastorMessageCustom
+                        ? "referral"
+                        : pastorTemplateKind === "custom"
+                          ? null
+                          : pastorTemplateKind
+                  }
                   quickActions={[
                     {
                       id: "referral",
-                      label: "Encaminhamento",
+                      label: "Encaminhar",
                       icon: "refresh",
+                      activeColor: "emerald",
                       onClick: () => {
                         setPastorTemplateKind("referral");
                         applySyncedUpdates({
@@ -1969,10 +2034,10 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       },
                     },
                     {
-                      id: "ask-photo",
-                      label: "Pedir Foto/Relato",
+                      id: "followup",
+                      label: "Pedir foto",
                       icon: "camera",
-                      variant: "blue",
+                      activeColor: "violet",
                       onClick: () => {
                         setPastorTemplateKind("followup");
                         applySyncedUpdates({
@@ -1987,45 +2052,6 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       },
                     },
                   ]}
-                  onSaveAsDefaultTemplate={() => {
-                    const currentTemplates =
-                      resolveEffectiveTemplates(senderConfig);
-                    const extracted = extractPastorReferralTemplate({
-                      message: atendimento.pastorMessage,
-                      personName: atendimento.personName,
-                      personPhone: atendimento.personPhone,
-                      locationLabel: [
-                        atendimento.personAddress,
-                        cityNeighborhoodDisplay,
-                      ]
-                        .filter(Boolean)
-                        .join(", "),
-                      summary: atendimento.initialSummary,
-                      church: atendimento.selectedChurch,
-                      selectedPastor: atendimento.selectedPastorOverride,
-                      senderConfig,
-                      directory,
-                    });
-                    const nextSenderConfig: SenderConfig = {
-                      ...senderConfig,
-                      templates: {
-                        ...currentTemplates,
-                        pastorReferral: extracted,
-                      },
-                    };
-                    onUpdateSenderConfig(nextSenderConfig);
-                    applySyncedUpdates(
-                      { pastorMessageCustom: false },
-                      nextSenderConfig
-                    );
-                    setSavedTemplateKey("pastor");
-                    window.setTimeout(() => {
-                      setSavedTemplateKey((prev) =>
-                        prev === "pastor" ? null : prev
-                      );
-                    }, 2500);
-                  }}
-                  templateSavedFeedback={savedTemplateKey === "pastor"}
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("pastor", msg, clearDraft)
                   }
@@ -2050,272 +2076,221 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             </section>
           )}
 
-          {/* ================= ETAPA 4 ================= */}
+          {/* ================= ETAPA 4 (Clean, spacious report workspace like Conversas) ================= */}
           {atendimento.activeStep === 4 && (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div className="custom-scrollbar flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
-                <section className="mx-auto max-w-4xl space-y-3.5">
-                  {/* Compact Standard Closing Report Card */}
-                  <div className="space-y-3 rounded-2xl border border-[#e9edef] bg-white p-3.5 sm:p-5">
-                    <div className="flex items-center justify-between gap-2 border-b border-[#f0f2f5] pb-2.5">
-                      <div className="flex items-center gap-2">
-                        <FileText className="h-4 w-4 text-[#008069]" />
-                        <h2 className="text-sm font-semibold text-[#111b21] sm:text-base">
-                          Relato Final Padrão
-                        </h2>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => applySyncedUpdates({ reportCustom: false })}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#f0f2f5] px-2.5 py-1 text-xs font-medium text-[#111b21] hover:bg-[#e7fce3] hover:text-[#008069] whitespace-nowrap"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Atualizar
-                      </button>
-                    </div>
-
-                    {/* Compact Photo + Summary Row */}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="flex items-center gap-3 rounded-xl border border-[#e9edef] bg-[#f7f8fa] p-2.5 sm:flex-col sm:items-start">
-                        {finalAttendancePhoto ? (
-                          <button
-                            type="button"
-                            onClick={() => setZoomImageUrl(finalAttendancePhoto)}
-                            className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-white sm:h-24 sm:w-full"
-                            title="Ampliar foto"
-                          >
-                            <img
-                              src={finalAttendancePhoto}
-                              alt="Foto do atendimento"
-                              className="h-full w-full object-cover"
-                            />
-                          </button>
-                        ) : (
-                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#e9edef] text-[#667781] sm:h-20 sm:w-full">
-                            <Camera className="h-5 w-5" />
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <p className="text-xs font-semibold text-[#111b21]">
-                            Foto do atendimento
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => reportFileInputRef.current?.click()}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#008069] hover:bg-[#e7fce3] whitespace-nowrap"
-                          >
-                            <Upload className="h-3 w-3" />
-                            {finalAttendancePhoto ? "Trocar foto" : "Anexar foto"}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-xs font-semibold text-[#111b21]">
-                            Resumo / Desfecho
-                          </label>
-                          {pastorExtractedReport && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                applySyncedUpdates({
-                                  organizedSummary:
-                                    atendimento.organizedSummary.trim()
-                                      ? `${atendimento.organizedSummary.trim()}\n${pastorExtractedReport}`
-                                      : pastorExtractedReport,
-                                  reportCustom: false,
-                                })
-                              }
-                              className="text-[11px] font-semibold text-[#008069] hover:underline whitespace-nowrap"
-                            >
-                              + Fala do pastor
-                            </button>
-                          )}
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={atendimento.organizedSummary}
-                          onChange={(e) =>
-                            applySyncedUpdates({
-                              organizedSummary: e.target.value,
-                              reportCustom: false,
-                            })
-                          }
-                          placeholder="Como foi o fim do atendimento..."
-                          className="w-full rounded-xl border border-[#d1d7db] px-3 py-2 text-base leading-snug text-[#111b21] focus:border-[#008069] focus:outline-none sm:text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Single editable WhatsApp-style report box (no duplicate preview + textarea) */}
-                    <div className="wa-chat-bg rounded-xl p-2.5 sm:p-3.5">
-                      <textarea
-                        rows={8}
-                        value={atendimento.formattedWhatsappReport}
-                        onChange={(e) =>
-                          applySyncedUpdates({
-                            formattedWhatsappReport: e.target.value,
-                            reportCustom: true,
-                          })
-                        }
-                        aria-label="Texto do relato padrão"
-                        className="custom-scrollbar w-full rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2.5 text-[15px] leading-relaxed text-[#111b21] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#008069]/60 sm:text-xs"
-                      />
-                    </div>
-
-                    <input
-                      ref={reportFileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        try {
-                          const dataUrl = await resizeImageFileToDataUrl(file);
-                          applySyncedUpdates({
-                            reportScreenshotDataUrl: dataUrl,
-                            reportScreenshotFileName:
-                              file.name || "foto-atendimento.jpg",
-                            reportCustom: false,
-                          });
-                          setReportError(null);
-                        } catch {
-                          setReportError(
-                            "Não foi possível carregar essa foto. Tente outro arquivo JPG ou PNG."
-                          );
-                        }
-                        e.target.value = "";
-                      }}
-                    />
-                  </div>
-
-                  {/* Collapsible AI Print/Text Organizer */}
-                  <div className="rounded-2xl border border-[#e9edef] bg-white">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+              {/* Row 1: Compact photo strip + Relato Automático button */}
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e9edef] bg-[#f7f8fa] px-3 py-2 sm:px-5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  {finalAttendancePhoto ? (
                     <button
                       type="button"
-                      onClick={() => setShowAiReportPanel((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold text-[#54656f] hover:text-[#111b21]"
+                      onClick={() => setZoomImageUrl(finalAttendancePhoto)}
+                      className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[#d1d7db] bg-white"
+                      title="Ampliar foto"
                     >
-                      <span className="inline-flex items-center gap-2">
-                        <Sparkles className="h-4 w-4 text-[#008069]" />
-                        Resumir print ou texto automaticamente
-                      </span>
-                      {showAiReportPanel ? (
-                        <ChevronUp className="h-4 w-4" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4" />
-                      )}
+                      <img
+                        src={finalAttendancePhoto}
+                        alt="Foto do atendimento"
+                        className="h-full w-full object-cover"
+                      />
                     </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => reportFileInputRef.current?.click()}
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-dashed ${
+                        autoReportMeta?.outcome === "atendido"
+                          ? "border-amber-400 bg-amber-50 text-amber-700"
+                          : "border-[#c4cbd0] bg-white text-[#667781]"
+                      }`}
+                      title="Anexar foto"
+                      aria-label="Anexar foto"
+                    >
+                      <Camera className="h-4 w-4" />
+                    </button>
+                  )}
 
-                    {showAiReportPanel && (
-                      <div className="space-y-3 border-t border-[#f0f2f5] p-3.5">
-                        <div
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            setIsDraggingReport(true);
-                          }}
-                          onDragLeave={() => setIsDraggingReport(false)}
-                          onDrop={async (e) => {
-                            e.preventDefault();
-                            setIsDraggingReport(false);
-                            const file = e.dataTransfer.files?.[0];
-                            if (!file || !file.type.startsWith("image/")) return;
-                            try {
-                              const dataUrl = await resizeImageFileToDataUrl(file);
-                              await handleOrganizeReport({
-                                dataUrl,
-                                fileName: file.name || "conversa.png",
-                              });
-                            } catch {
-                              setReportError(
-                                "Não foi possível ler a imagem arrastada."
-                              );
-                            }
-                          }}
-                          className={`rounded-xl border-2 border-dashed p-3 text-center text-xs ${
-                            isDraggingReport
-                              ? "border-[#008069] bg-[#e7fce3]/40"
-                              : "border-[#d1d7db] bg-[#f7f8fa]"
-                          }`}
-                        >
-                          <p className="text-[#54656f]">
-                            Cole um print (Ctrl+V) ou arraste uma imagem aqui.
-                          </p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="text-xs font-medium text-[#54656f]">
-                              Texto da conversa
-                            </label>
-                            {totalThreadMessages > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const transcript = formatThreadTranscript({
-                                    personThread: atendimento.personThread,
-                                    pastorThread: atendimento.pastorThread,
-                                    personName: atendimento.personName,
-                                    pastorName: selectedPastorContact?.pastorName,
-                                  });
-                                  if (transcript) {
-                                    applySyncedUpdates({
-                                      rawConversationText: transcript,
-                                    });
-                                  }
-                                }}
-                                className="text-[11px] font-semibold text-[#008069] hover:underline whitespace-nowrap"
-                              >
-                                Importar ({totalThreadMessages})
-                              </button>
-                            )}
-                          </div>
-                          <textarea
-                            rows={3}
-                            value={atendimento.rawConversationText}
-                            onChange={(e) =>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          finalAttendancePhoto
+                            ? "text-[#008069]"
+                            : autoReportMeta?.outcome === "atendido"
+                              ? "text-amber-700"
+                              : "text-[#54656f]"
+                        }`}
+                      >
+                        {finalAttendancePhoto
+                          ? "Foto anexada"
+                          : autoReportMeta?.outcome === "atendido"
+                            ? "Falta a foto"
+                            : "Foto do atendimento"}
+                      </span>
+                      {autoReportMeta?.outcomeLabel && (
+                        <span className="truncate rounded bg-[#e7fce3] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#008069]">
+                          {autoReportMeta.outcomeLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => reportFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d1d7db] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#111b21] hover:bg-[#f0f2f5] whitespace-nowrap"
+                      >
+                        <Upload className="h-3 w-3 text-[#008069]" />
+                        {finalAttendancePhoto ? "Trocar foto" : "Anexar foto"}
+                      </button>
+                      {!pastorThreadPhoto &&
+                        atendimento.reportScreenshotDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
                               applySyncedUpdates({
-                                rawConversationText: e.target.value,
+                                reportScreenshotDataUrl: undefined,
+                                reportScreenshotFileName: undefined,
+                                reportCustom: false,
                               })
                             }
-                            placeholder="Cole o texto da conversa..."
-                            className="w-full rounded-xl border border-[#d1d7db] px-3 py-2 text-xs text-[#111b21] focus:border-[#008069] focus:outline-none"
-                          />
-                        </div>
-
-                        {reportError && (
-                          <p className="text-xs text-red-700">{reportError}</p>
+                            className="inline-flex h-5 w-5 items-center justify-center rounded text-[#8696a0] hover:bg-red-50 hover:text-red-600"
+                            title="Remover foto"
+                            aria-label="Remover foto"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
                         )}
-
-                        <button
-                          type="button"
-                          disabled={isOrganizingReport}
-                          onClick={() => handleOrganizeReport()}
-                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-60"
-                        >
-                          {isOrganizingReport ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              Organizando...
-                            </>
-                          ) : (
-                            <>
-                              <Sparkles className="h-4 w-4" />
-                              Gerar resumo
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    )}
+                    </div>
                   </div>
-                </section>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isOrganizingReport}
+                  onClick={() => handleOrganizeReport(undefined, "auto")}
+                  className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#008069] px-3 text-[11px] font-semibold text-white hover:bg-[#016a57] disabled:opacity-60 whitespace-nowrap"
+                  title="Ler todo o atendimento e gerar relato automático"
+                >
+                  {isOrganizingReport ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Gerando...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Automático
+                    </>
+                  )}
+                </button>
               </div>
 
+              {/* Row 2: Compact observation / pastor input to refine the report */}
+              <div className="shrink-0 space-y-1.5 border-b border-[#e9edef] bg-white px-3 py-2 sm:px-5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="report-notes-input"
+                    className="text-[11px] font-semibold text-[#54656f]"
+                  >
+                    Observação / o que aconteceu
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {pastorExtractedReport && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applySyncedUpdates({
+                            organizedSummary:
+                              atendimento.organizedSummary.trim()
+                                ? `${atendimento.organizedSummary.trim()}\n${pastorExtractedReport}`
+                                : pastorExtractedReport,
+                            reportCustom: false,
+                          })
+                        }
+                        className="rounded-md bg-[#e7fce3] px-2 py-0.5 text-[10.5px] font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
+                      >
+                        + Pastor
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoReportMeta(null);
+                        applySyncedUpdates({ reportCustom: false });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[#667781] hover:bg-[#f0f2f5] hover:text-[#111b21] whitespace-nowrap"
+                      title="Restaurar modelo padrão com os dados atuais"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Padrão
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  id="report-notes-input"
+                  rows={2}
+                  value={atendimento.organizedSummary}
+                  onChange={(e) =>
+                    applySyncedUpdates({
+                      organizedSummary: e.target.value,
+                      reportCustom: false,
+                    })
+                  }
+                  placeholder="Ex.: atendida pelo pastor, encaminhada para outro estado, não respondeu..."
+                  className="w-full resize-none rounded-lg border border-[#d1d7db] bg-[#f7f8fa] px-2.5 py-1.5 text-[14px] leading-snug text-[#111b21] focus:border-[#008069] focus:bg-white focus:outline-none sm:text-xs"
+                />
+                {reportError && (
+                  <p className="text-[11px] font-medium text-red-700">
+                    {reportError}
+                  </p>
+                )}
+              </div>
+
+              {/* Row 3: Spacious editable final WhatsApp report */}
+              <div className="wa-chat-bg flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-4">
+                <textarea
+                  value={atendimento.formattedWhatsappReport}
+                  onChange={(e) =>
+                    applySyncedUpdates({
+                      formattedWhatsappReport: e.target.value,
+                      reportCustom: true,
+                    })
+                  }
+                  aria-label="Texto do relato final"
+                  className="custom-scrollbar h-full min-h-0 w-full flex-1 resize-none rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2.5 text-[14px] leading-relaxed text-[#111b21] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#008069]/60 sm:mx-auto sm:max-w-3xl sm:px-4 sm:py-3 sm:text-[13px]"
+                />
+              </div>
+
+              <input
+                ref={reportFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const dataUrl = await resizeImageFileToDataUrl(file);
+                    applySyncedUpdates({
+                      reportScreenshotDataUrl: dataUrl,
+                      reportScreenshotFileName:
+                        file.name || "foto-atendimento.jpg",
+                      reportCustom: false,
+                    });
+                    setReportError(null);
+                  } catch {
+                    setReportError(
+                      "Não foi possível carregar essa foto. Tente JPG ou PNG."
+                    );
+                  }
+                  e.target.value = "";
+                }}
+              />
+
               {/* Pinned Bottom Action Bar (Etapa 4) */}
-              <div className="shrink-0 border-t border-[#e9edef] bg-white px-3 py-2.5 pb-safe sm:px-5">
-                <div className="mx-auto flex max-w-4xl items-center gap-2">
+              <div className="shrink-0 border-t border-[#e9edef] bg-white px-3 py-2 pb-safe sm:px-5">
+                <div className="mx-auto flex max-w-3xl items-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
@@ -2324,16 +2299,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         atendimento.formattedWhatsappReport
                       )
                     }
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#111b21] px-3.5 text-xs font-semibold text-white hover:bg-[#2a3942] whitespace-nowrap"
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#f0f2f5] px-3 text-xs font-semibold text-[#111b21] hover:bg-[#e9edef] whitespace-nowrap"
                   >
                     {copiedKey === "official-report" ? (
                       <>
-                        <Check className="h-4 w-4 text-[#25d366]" />
+                        <Check className="h-3.5 w-3.5 text-[#008069]" />
                         Copiado
                       </>
                     ) : (
                       <>
-                        <Copy className="h-4 w-4" />
+                        <Copy className="h-3.5 w-3.5" />
                         Copiar
                       </>
                     )}
@@ -2352,9 +2327,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                         applySyncedUpdates({ status: "Concluído" });
                       }, 500);
                     }}
-                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
+                    className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#008069] px-4 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
                   >
-                    <MessageCircle className="h-4 w-4" />
+                    <MessageCircle className="h-3.5 w-3.5" />
                     Enviar WhatsApp
                   </a>
 
@@ -2363,25 +2338,23 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       type="button"
                       title="Guardar atendimento na nuvem e retirar da tela"
                       onClick={() => onArchive?.(atendimento.id)}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
                     >
-                      <Archive className="h-4 w-4" />
-                      <span className="hidden sm:inline">Guardar atendimento</span>
-                      <span className="sm:hidden">Guardar</span>
+                      <Archive className="h-3.5 w-3.5" />
+                      Guardar
                     </button>
                   ) : (
                     <button
                       type="button"
-                      title="Concluir e novo atendimento"
+                      title="Concluir atendimento"
                       onClick={() => {
                         applySyncedUpdates({ status: "Concluído" });
                         window.setTimeout(() => onCreateFresh(), 0);
                       }}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg bg-[#e7fce3] px-3 text-xs font-semibold text-[#008069] hover:bg-[#d1f7c8] whitespace-nowrap"
                     >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span className="hidden sm:inline">Concluir e Novo</span>
-                      <span className="sm:hidden">Concluir</span>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Concluir
                     </button>
                   )}
                 </div>

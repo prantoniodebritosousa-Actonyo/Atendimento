@@ -204,9 +204,9 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
             )}
             <button
               type="button"
-              onClick={onNewManual}
-              title="Novo atendimento manual"
-              aria-label="Novo atendimento manual"
+              onClick={onOpenScreenshotModal}
+              title="Novo atendimento por print"
+              aria-label="Novo atendimento por print"
               className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-3 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] sm:min-h-[34px] sm:px-2.5 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5 text-[#008069]" />
@@ -226,18 +226,21 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
           />
         </div>
 
-        {/* Clean single-row automatic progress filter tabs */}
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
+        {/* All progress filters visible at once in a clean 3x2 grid (no horizontal scroll) */}
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={() => onStatusFilterChange("Todos")}
-            className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-medium transition-colors sm:min-h-[30px] sm:px-2.5 whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-h-[34px] min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
               statusFilter === "Todos"
-                ? "bg-[#e7fce3] text-[#008069]"
-                : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
+                ? "bg-[#e7fce3] text-[#008069] ring-1 ring-[#00a884]/30"
+                : "bg-[#f0f2f5]/70 text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
             }`}
           >
-            Todos ({activeAtendimentos.length})
+            <span className="truncate">Todos</span>
+            <span className="shrink-0 tabular-nums opacity-80">
+              {activeAtendimentos.length}
+            </span>
           </button>
           {ATENDIMENTO_PROGRESS_STAGES.map((stage) => {
             const count = stageCounts[stage.key];
@@ -246,19 +249,21 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                 key={stage.key}
                 type="button"
                 onClick={() => onStatusFilterChange(stage.key)}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors sm:min-h-[30px] sm:px-2.5 whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[34px] min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                   statusFilter === stage.key
-                    ? stage.badgeClass
-                    : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
+                    ? `${stage.badgeClass} ring-1 ring-current/20`
+                    : "bg-[#f0f2f5]/70 text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full shrink-0 ${stage.dotClass}`}
                 />
-                <span>
-                  {stage.shortLabel}
-                  {count > 0 ? ` (${count})` : ""}
-                </span>
+                <span className="truncate">{stage.shortLabel}</span>
+                {count > 0 && (
+                  <span className="shrink-0 tabular-nums font-semibold">
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -266,7 +271,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
       </div>
 
       {/* WhatsApp-style Conversation List */}
-      <div className="custom-scrollbar flex-1 divide-y divide-[#f0f2f5] overflow-y-auto overscroll-contain pb-24 lg:pb-0">
+      <div className="custom-scrollbar flex-1 divide-y divide-[#f0f2f5] overflow-y-auto overscroll-contain pb-safe lg:pb-0">
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#e7fce3] text-[#008069]">
@@ -279,7 +284,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
             </p>
             <p className="mt-1 text-xs text-[#667781]">
               {activeAtendimentos.length === 0
-                ? "Envie o print inicial para começar ou veja os guardados em Backup."
+                ? "Toque em + Novo para enviar um print ou abra a engrenagem para ver os guardados."
                 : "Tente outra busca ou filtro."}
             </p>
             {activeAtendimentos.length === 0 && (

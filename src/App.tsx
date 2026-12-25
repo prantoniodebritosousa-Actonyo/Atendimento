@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
-  Archive,
   CheckCircle2,
-  Clipboard,
-  FileSpreadsheet,
   ImagePlus,
-  List,
   Loader2,
   MessageSquarePlus,
-  Phone,
   Plus,
+  Settings,
   X,
 } from "lucide-react";
 import { AtendimentoList } from "./components/AtendimentoList";
@@ -1560,35 +1556,16 @@ export default function App() {
           </span>
         </div>
 
-        {/* Zone 2: Clean single-line links (Desktop) */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-          <button
-            type="button"
-            onClick={() => openSettings("whatsapp")}
-            className="inline-flex items-center gap-2 text-slate-700 hover:text-[#008069] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            <img
-              src={senderAvatar}
-              alt=""
-              className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-[#00a884]/30"
-            />
-            <span className="tabular-nums">{senderLabel}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openSettings("directory")}
-            className="hover:text-[#111b21] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            Planilha ({directory.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => openSettings("backup")}
-            className="hover:text-[#111b21] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-          >
-            Nuvem & Backup
-          </button>
-        </nav>
+        {/* Zone 2: Single Settings Gear Button (replaces bottom nav & extra header links) */}
+        <button
+          type="button"
+          onClick={() => openSettings("whatsapp")}
+          aria-label="Configurações"
+          title={`Configurações · ${senderLabel}`}
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] transition-colors hover:bg-[#f0f2f5] hover:text-[#111b21] active:bg-[#e9edef]"
+        >
+          <Settings className="h-5 w-5" />
+        </button>
       </header>
 
       {multiCardNotice && (
@@ -1711,111 +1688,11 @@ export default function App() {
                       Preencher Manualmente
                     </button>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2 text-xs text-slate-500">
-                    <span className="hidden items-center gap-1 sm:inline-flex">
-                      <Clipboard className="h-3.5 w-3.5" />
-                      Ctrl+V lê prints
-                    </span>
-                    <span className="hidden sm:inline" aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => openSettings("whatsapp")}
-                      className="inline-flex items-center gap-1 text-[#008069] hover:underline"
-                    >
-                      <Phone className="h-3.5 w-3.5" />
-                      WhatsApp
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => openSettings("directory")}
-                      className="inline-flex items-center gap-1 text-[#008069] hover:underline"
-                    >
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
-                      {BLOCO_BAURU_DIRECTORY_LABEL}
-                    </button>
-                  </div>
                 </div>
               </div>
             )}
           </div>
         </main>
-      )}
-
-      {/* Mobile Bottom Navigation Bar (only on list/home view to preserve workspace height) */}
-      {isLoaded && !isMobileDetailOpen && (
-        <nav
-          aria-label="Navegação rápida"
-          className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe lg:hidden"
-        >
-          <div className="grid h-15 grid-cols-5 items-center">
-            <button
-              type="button"
-              onClick={() => setMobileShowDetail(false)}
-              className="relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-[#008069] active:bg-slate-50"
-            >
-              <div className="relative">
-                <List className="h-5 w-5" />
-                {totalUnreadGlobal > 0 && (
-                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25d366] px-1 text-[9px] font-bold text-white tabular-nums">
-                    {totalUnreadGlobal > 9 ? "9+" : totalUnreadGlobal}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-semibold tracking-tight">
-                Casos
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setOcrError(null);
-                setIsScreenshotModalOpen(true);
-              }}
-              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-[#008069]"
-            >
-              <ImagePlus className="h-5 w-5 text-[#008069]" />
-              <span className="text-[10px] font-medium tracking-tight">
-                Print
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openSettings("directory")}
-              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
-            >
-              <FileSpreadsheet className="h-5 w-5" />
-              <span className="text-[10px] font-medium tracking-tight">
-                Planilha
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openSettings("whatsapp")}
-              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-emerald-700"
-            >
-              <Phone className="h-5 w-5 text-[#008069]" />
-              <span className="text-[10px] font-medium tracking-tight">
-                WhatsApp
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openSettings("backup")}
-              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 text-slate-600 active:bg-slate-50 active:text-blue-700"
-            >
-              <Archive className="h-5 w-5" />
-              <span className="text-[10px] font-medium tracking-tight">
-                Backup
-              </span>
-            </button>
-          </div>
-        </nav>
       )}
 
       {/* Screenshot Upload / Paste Modal */}
@@ -1843,6 +1720,12 @@ export default function App() {
           setOcrError(null);
           setPendingPrintForRetry(null);
           setIsScreenshotModalOpen(false);
+        }}
+        onCreateManual={() => {
+          setOcrError(null);
+          setPendingPrintForRetry(null);
+          setIsScreenshotModalOpen(false);
+          handleCreateFreshAtendimento();
         }}
         externalPendingImage={pendingPrintForRetry}
         isProcessing={isProcessingOcr}
