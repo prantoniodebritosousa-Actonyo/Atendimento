@@ -25,11 +25,23 @@ const LS_SETTINGS_META = "bloco_bauru_settings_meta_v1";
 const LS_FALLBACK_ATENDIMENTOS = "bloco_bauru_atendimentos_v1";
 const LS_FALLBACK_DIRECTORY = "bloco_bauru_directory_v1";
 
+export const DEFAULT_WHATSAPP_CHANNEL_NAME = "Atendimento Web";
+export const DEFAULT_WHATSAPP_NUMBER = "(14) 99730-8626";
+export const DEFAULT_WHATSAPP_AVATAR_URL =
+  "/assets/aistudio/1798143963390_e136ee9b.jpg";
+const LEGACY_DEFAULT_CHANNEL_NAMES = new Set([
+  "plantão atendimento bloco bauru",
+  "plantao atendimento bloco bauru",
+  "plantão bloco bauru",
+  "plantao bloco bauru",
+]);
+
 export const DEFAULT_SENDER_CONFIG: SenderConfig = {
-  channelName: "Plantão Atendimento Bloco Bauru",
-  senderWhatsapp: "",
+  channelName: DEFAULT_WHATSAPP_CHANNEL_NAME,
+  senderWhatsapp: DEFAULT_WHATSAPP_NUMBER,
   signature: "",
   whatsappAppMode: "business",
+  avatarUrl: DEFAULT_WHATSAPP_AVATAR_URL,
   templates: DEFAULT_MESSAGE_TEMPLATES,
 };
 
@@ -38,27 +50,45 @@ export const DEFAULT_SETTINGS: AppSettings = {
   directorySourceLabel: BLOCO_BAURU_DIRECTORY_LABEL,
 };
 
+export function normalizeSenderConfig(
+  parsed?: Partial<SenderConfig> | null
+): SenderConfig {
+  const rawName =
+    typeof parsed?.channelName === "string" ? parsed.channelName.trim() : "";
+  const channelName =
+    !rawName || LEGACY_DEFAULT_CHANNEL_NAMES.has(rawName.toLowerCase())
+      ? DEFAULT_WHATSAPP_CHANNEL_NAME
+      : rawName;
+  const rawPhone =
+    typeof parsed?.senderWhatsapp === "string"
+      ? parsed.senderWhatsapp.trim()
+      : "";
+  const senderWhatsapp = rawPhone || DEFAULT_WHATSAPP_NUMBER;
+  const rawAvatar =
+    typeof parsed?.avatarUrl === "string" ? parsed.avatarUrl.trim() : "";
+  const avatarUrl = rawAvatar || DEFAULT_WHATSAPP_AVATAR_URL;
+  const whatsappAppMode =
+    parsed?.whatsappAppMode === "web" ||
+    parsed?.whatsappAppMode === "standard" ||
+    parsed?.whatsappAppMode === "business"
+      ? parsed.whatsappAppMode
+      : "business";
+  return {
+    channelName,
+    senderWhatsapp,
+    signature: typeof parsed?.signature === "string" ? parsed.signature : "",
+    whatsappAppMode,
+    avatarUrl,
+    templates: resolveEffectiveTemplates(parsed ?? undefined),
+  };
+}
+
 function loadSenderConfigFromLocalStorage(): SenderConfig {
   try {
     const raw = localStorage.getItem(LS_SENDER_CONFIG);
     if (!raw) return DEFAULT_SENDER_CONFIG;
     const parsed = JSON.parse(raw) as Partial<SenderConfig>;
-    return {
-      channelName:
-        typeof parsed.channelName === "string" && parsed.channelName.trim()
-          ? parsed.channelName
-          : DEFAULT_SENDER_CONFIG.channelName,
-      senderWhatsapp:
-        typeof parsed.senderWhatsapp === "string" ? parsed.senderWhatsapp : "",
-      signature: typeof parsed.signature === "string" ? parsed.signature : "",
-      whatsappAppMode:
-        parsed.whatsappAppMode === "web" ||
-        parsed.whatsappAppMode === "standard" ||
-        parsed.whatsappAppMode === "business"
-          ? parsed.whatsappAppMode
-          : "business",
-      templates: resolveEffectiveTemplates(parsed),
-    };
+    return normalizeSenderConfig(parsed);
   } catch {
     return DEFAULT_SENDER_CONFIG;
   }
@@ -125,24 +155,23 @@ export async function loadAllData(): Promise<{
     const directory =
       storedDirectory.length > 0 ? storedDirectory : BLOCO_BAURU_DIRECTORY;
 
+    const hasCustomLocalSender =
+      localSender.senderWhatsapp !== DEFAULT_SENDER_CONFIG.senderWhatsapp ||
+      Boolean(localSender.signature) ||
+      localSender.channelName !== DEFAULT_SENDER_CONFIG.channelName ||
+      localSender.whatsappAppMode !== "business" ||
+      localSender.avatarUrl !== DEFAULT_SENDER_CONFIG.avatarUrl ||
+      JSON.stringify(localSender.templates) !==
+        JSON.stringify(DEFAULT_MESSAGE_TEMPLATES);
+
     const mergedSettings: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...(settingsWrap?.value ?? {}),
-      senderConfig:
-        localSender.senderWhatsapp ||
-        localSender.signature ||
-        localSender.channelName !== DEFAULT_SENDER_CONFIG.channelName ||
-        localSender.whatsappAppMode !== "business" ||
-        JSON.stringify(localSender.templates) !==
-          JSON.stringify(DEFAULT_MESSAGE_TEMPLATES)
-          ? localSender
-          : {
-              ...DEFAULT_SENDER_CONFIG,
-              ...(settingsWrap?.value?.senderConfig ?? localSender),
-              templates: resolveEffectiveTemplates(
-                settingsWrap?.value?.senderConfig ?? localSender
-              ),
-            },
+      senderConfig: hasCustomLocalSender
+        ? localSender
+        : normalizeSenderConfig(
+            settingsWrap?.value?.senderConfig ?? localSender
+          ),
     };
 
     return {
@@ -296,11 +325,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<{
   const settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...(payload.settings ?? {}),
-    senderConfig: {
-      ...DEFAULT_SENDER_CONFIG,
-      ...(payload.settings?.senderConfig ?? {}),
-      templates: resolveEffectiveTemplates(payload.settings?.senderConfig),
-    },
+    senderConfig: normalizeSenderConfig(payload.settings?.senderConfig),
   };
   saveSenderConfigToLocalStorage(settings.senderConfig);
 

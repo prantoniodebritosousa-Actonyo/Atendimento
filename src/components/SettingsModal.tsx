@@ -1,30 +1,27 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
-  Activity,
   AlertCircle,
   Archive,
-  Bell,
-  BellOff,
+  Camera,
   Check,
   CheckCircle2,
   Cloud,
   CloudOff,
   Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   Link2,
   Loader2,
   LogOut,
+  MessageCircle,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
-  Send,
-  Smartphone,
   Trash2,
   Upload,
-  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -38,8 +35,6 @@ import type {
   ChurchDirectoryEntry,
   MessageTemplates,
   SenderConfig,
-  WhatsAppCloudStatus,
-  WhatsAppDiagnostics,
 } from "../types";
 import { safeFetchJson } from "../utils/api";
 import {
@@ -47,7 +42,10 @@ import {
   parseBlocoBauruCsvOrTable,
   parseBlocoBauruExcelBuffer,
 } from "../utils/blocoBauruSearch";
+import { DEFAULT_WHATSAPP_AVATAR_URL } from "../utils/storage";
 import {
+  buildPublicWhatsAppUrl,
+  buildWhatsAppLink,
   DEFAULT_PASTOR_REFERRAL_TEMPLATE,
   DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE,
   DEFAULT_PERSON_WELCOME_TEMPLATE,
@@ -55,10 +53,7 @@ import {
   formatPhoneMask,
   resolveEffectiveTemplates,
 } from "../utils/whatsapp";
-import type {
-  NotificationPermissionState,
-  NotificationPreferences,
-} from "../utils/notifications";
+import { resizeImageFileToDataUrl } from "./ScreenshotModal";
 
 export type SettingsModalTab =
   | "whatsapp"
@@ -71,7 +66,6 @@ interface SettingsModalProps {
   initialTab: SettingsModalTab;
   onClose: () => void;
   settings: AppSettings;
-  cloudStatus: WhatsAppCloudStatus;
   onUpdateSenderConfig: (next: SenderConfig) => void;
   directory: ChurchDirectoryEntry[];
   onSaveDirectory: (next: ChurchDirectoryEntry[], label: string) => void;
@@ -100,11 +94,6 @@ interface SettingsModalProps {
   onDownloadArchivedJson?: (item: Atendimento) => Promise<void> | void;
   onDownloadArchivedTxt?: (item: Atendimento) => Promise<void> | void;
   onDownloadAllArchived?: () => Promise<void> | void;
-  notificationPrefs?: NotificationPreferences;
-  notificationPermission?: NotificationPermissionState;
-  onUpdateNotificationPrefs?: (next: NotificationPreferences) => void;
-  onToggleNotifications?: () => Promise<void> | void;
-  onTestNotification?: () => Promise<void> | void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -112,7 +101,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab,
   onClose,
   settings,
-  cloudStatus,
   onUpdateSenderConfig,
   directory,
   onSaveDirectory,
@@ -138,14 +126,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDownloadArchivedJson,
   onDownloadArchivedTxt,
   onDownloadAllArchived,
-  notificationPrefs,
-  notificationPermission = "default",
-  onUpdateNotificationPrefs,
-  onToggleNotifications,
-  onTestNotification,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
-  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   // Templates draft state
   const [templateDraft, setTemplateDraft] = useState<MessageTemplates>(() =>
@@ -168,23 +150,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [busyArchivedKey, setBusyArchivedKey] = useState<string | null>(null);
-
-  // Meta diagnostics & template test state
-  const [diagnostics, setDiagnostics] = useState<WhatsAppDiagnostics | null>(
-    null
-  );
-  const [isLoadingDiagnostics, setIsLoadingDiagnostics] = useState(false);
-  const [testPhone, setTestPhone] = useState("");
-  const [testTemplateName, setTestTemplateName] = useState("hello_world");
-  const [testTemplateLang, setTestTemplateLang] = useState("en_US");
-  const [isSendingTest, setIsSendingTest] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
+  const [copiedWaLink, setCopiedWaLink] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const personWelcomeRef = useRef<HTMLTextAreaElement>(null);
   const personAddressRef = useRef<HTMLTextAreaElement>(null);
   const pastorReferralRef = useRef<HTMLTextAreaElement>(null);
@@ -306,22 +276,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       >
         <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden" aria-hidden="true" />
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3.5 sm:items-center sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h2
               id="settings-modal-title"
-              className="text-base font-semibold text-slate-900 sm:text-lg"
+              className="truncate text-base font-semibold text-slate-900 sm:text-lg"
             >
-              Configurações — WhatsApp & Base Bloco Bauru
+              <span className="sm:hidden">Configurações</span>
+              <span className="hidden sm:inline">
+                Configurações — WhatsApp & Base Bloco Bauru
+              </span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="hidden text-xs text-slate-500 sm:block">
               Alterações no WhatsApp remetente são salvas automaticamente no navegador.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:min-h-0 sm:min-w-0 sm:rounded-lg sm:p-2"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-700 sm:min-h-0 sm:min-w-0 sm:rounded-lg sm:p-2"
             aria-label="Fechar configurações"
           >
             <X className="h-5 w-5" />
@@ -329,184 +302,196 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50 px-4 pt-2 sm:gap-2 sm:px-6 sm:pt-2.5">
+        <div className="no-scrollbar grid shrink-0 grid-cols-4 border-b border-slate-200 bg-slate-50 px-2 pt-2 sm:flex sm:gap-2 sm:overflow-x-auto sm:px-6 sm:pt-2.5">
           <button
             type="button"
             onClick={() => setActiveTab("whatsapp")}
-            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "whatsapp"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            WhatsApp de Envio
+            <span className="sm:hidden">WhatsApp</span>
+            <span className="hidden sm:inline">WhatsApp de Envio</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("templates")}
-            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "templates"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            Mensagens Padrão
+            <span className="sm:hidden">Textos</span>
+            <span className="hidden sm:inline">Mensagens Padrão</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "directory"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            Base Bloco Bauru ({directory.length})
+            <span className="sm:hidden">Planilha</span>
+            <span className="hidden sm:inline">
+              Base Bloco Bauru ({directory.length})
+            </span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("backup")}
-            className={`min-h-[38px] border-b-2 px-3 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
+            className={`min-h-[40px] border-b-2 px-1 pb-2 text-xs font-semibold transition-colors sm:min-h-0 sm:px-3 sm:pb-2.5 sm:text-sm sm:font-medium whitespace-nowrap shrink-0 ${
               activeTab === "backup"
                 ? "border-blue-700 text-blue-700"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            Backup e Restauração
+            <span className="sm:hidden">Backup</span>
+            <span className="hidden sm:inline">Backup e Restauração</span>
           </button>
         </div>
 
         {/* Body */}
         <div className="custom-scrollbar flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
-          {activeTab === "whatsapp" && (
+          {activeTab === "whatsapp" && (() => {
+            const avatarSrc = sender.avatarUrl || DEFAULT_WHATSAPP_AVATAR_URL;
+            const publicWaLink = buildPublicWhatsAppUrl(sender.senderWhatsapp);
+            const testWaLink = buildWhatsAppLink(
+              sender.senderWhatsapp,
+              `Olá! Este é o canal oficial ${sender.channelName.trim() || "Atendimento Web"}.`,
+              sender.whatsappAppMode ?? "business"
+            );
+            return (
             <div className="space-y-5">
-              <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3">
-                <div className="space-y-0.5">
-                  <p className="text-xs font-semibold text-emerald-950">
-                    Canal ativo para os disparos e relatos
-                  </p>
-                  <p className="text-xs text-emerald-800">
-                    {sender.channelName.trim() ||
-                      "Plantão Atendimento Bloco Bauru"}{" "}
-                    ·{" "}
-                    <span className="font-mono tabular-nums">
-                      {sender.senderWhatsapp.trim()
-                        ? `+55 ${formatPhoneDisplay(sender.senderWhatsapp)}`
-                        : "Número ainda não informado"}
-                    </span>
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 whitespace-nowrap">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                  Salvo automático
-                </span>
-              </div>
-
-              {notificationPrefs && onToggleNotifications && (
-                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                          notificationPrefs.enabled
-                            ? "bg-[#e7fce3] text-[#008069]"
-                            : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {notificationPrefs.enabled ? (
-                          <Bell className="h-4 w-4" />
-                        ) : (
-                          <BellOff className="h-4 w-4" />
-                        )}
-                      </div>
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900">
-                          Notificações de novas mensagens
-                        </p>
-                        <p className="text-[11px] text-slate-600">
-                          {notificationPermission === "denied"
-                            ? "Bloqueadas no navegador — libere nas configurações do aparelho."
-                            : notificationPermission === "unsupported"
-                              ? "Aviso por banner e som dentro do app."
-                              : notificationPrefs.enabled
-                                ? "Ativas para avisar assim que alguém responder."
-                                : "Toque para ativar alertas imediatos no celular ou PC."}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void onToggleNotifications()}
-                      className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        notificationPrefs.enabled
-                          ? "bg-[#008069] text-white hover:bg-[#016a57]"
-                          : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                      }`}
-                    >
-                      {notificationPrefs.enabled ? "Ativas" : "Ativar"}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
-                    {onUpdateNotificationPrefs && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateNotificationPrefs({
-                              ...notificationPrefs,
-                              soundEnabled: !notificationPrefs.soundEnabled,
-                            })
-                          }
-                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                            notificationPrefs.soundEnabled
-                              ? "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
-                              : "border-slate-200 bg-white text-slate-600"
-                          }`}
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                          Som {notificationPrefs.soundEnabled ? "ligado" : "desligado"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateNotificationPrefs({
-                              ...notificationPrefs,
-                              vibrationEnabled:
-                                !notificationPrefs.vibrationEnabled,
-                            })
-                          }
-                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                            notificationPrefs.vibrationEnabled
-                              ? "border-[#00a884]/40 bg-[#e7fce3] text-[#008069]"
-                              : "border-slate-200 bg-white text-slate-600"
-                          }`}
-                        >
-                          <Smartphone className="h-3.5 w-3.5" />
-                          Vibração{" "}
-                          {notificationPrefs.vibrationEnabled ? "ligada" : "desligada"}
-                        </button>
-                      </>
-                    )}
-                    {onTestNotification && (
+              {/* WhatsApp Business Contact Profile Card */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <div className="relative shrink-0">
+                      <img
+                        src={avatarSrc}
+                        alt={sender.channelName.trim() || "Atendimento Web"}
+                        className="h-16 w-16 rounded-full object-cover ring-2 ring-white shadow-xs"
+                      />
                       <button
                         type="button"
-                        onClick={() => void onTestNotification()}
-                        className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        onClick={() => avatarFileInputRef.current?.click()}
+                        title="Trocar foto de perfil"
+                        aria-label="Trocar foto de perfil"
+                        className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-white bg-[#008069] text-white shadow-xs hover:bg-[#016a57]"
                       >
-                        <Bell className="h-3.5 w-3.5 text-[#008069]" />
-                        Testar
+                        <Camera className="h-3 w-3" />
                       </button>
+                      <input
+                        ref={avatarFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const dataUrl = await resizeImageFileToDataUrl(file);
+                            onUpdateSenderConfig({
+                              ...sender,
+                              avatarUrl: dataUrl,
+                            });
+                          } catch {
+                            // keep current avatar on invalid image
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-bold text-[#111b21]">
+                          {sender.channelName.trim() || "Atendimento Web"}
+                        </p>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#008069] whitespace-nowrap">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          WhatsApp Business ativo
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs font-medium text-emerald-900 tabular-nums">
+                        {sender.senderWhatsapp.trim()
+                          ? `+55 ${formatPhoneDisplay(sender.senderWhatsapp)}`
+                          : "Número ainda não informado"}
+                      </p>
+                      <p className="text-[11px] text-emerald-800/80">
+                        Salvo automaticamente · usado nos envios e no Relato Oficial
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {publicWaLink && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(publicWaLink);
+                            setCopiedWaLink(true);
+                            window.setTimeout(() => setCopiedWaLink(false), 2200);
+                          } catch {
+                            // clipboard blocked
+                          }
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap"
+                      >
+                        {copiedWaLink ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#008069]" />
+                            Link copiado
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copiar link wa.me
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <a
+                      href={avatarSrc}
+                      download="atendimento-web-perfil.jpg"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap"
+                      title="Baixar imagem para usar como foto no WhatsApp Business"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Baixar foto
+                    </a>
+                    {testWaLink && (
+                      <a
+                        href={testWaLink.url}
+                        target={testWaLink.isNativeScheme ? undefined : "_blank"}
+                        rel={testWaLink.isNativeScheme ? undefined : "noopener noreferrer"}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Abrir no WA Business
+                      </a>
                     )}
                   </div>
                 </div>
-              )}
+                {publicWaLink && (
+                  <p className="border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-900">
+                    Link direto do seu contato:{" "}
+                    <span className="font-mono font-medium select-all">
+                      {publicWaLink}
+                    </span>
+                  </p>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Nome / Identificação do Atendente ou Canal
+                    Nome do Contato / Canal no WhatsApp
                   </label>
                   <input
                     type="text"
@@ -517,17 +502,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         channelName: e.target.value,
                       })
                     }
-                    placeholder="Ex.: Plantão Atendimento Bloco Bauru"
+                    placeholder="Atendimento Web"
                     className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:rounded-lg sm:text-sm"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Aparece nas mensagens pré-programadas e no Relato Oficial (Etapa 4).
+                    Aparece no topo do app, na importação de conversas e no Relato Oficial.
                   </p>
                 </div>
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Número de WhatsApp Remetente
+                    Número de WhatsApp Business Remetente
                   </label>
                   <div className="flex min-h-[44px] items-center overflow-hidden rounded-xl border border-slate-200 focus-within:border-blue-600 sm:min-h-0 sm:rounded-lg">
                     <span className="border-r border-slate-200 bg-slate-50 px-3 py-2.5 font-mono text-sm font-medium text-slate-600 select-none">
@@ -543,7 +528,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           senderWhatsapp: formatPhoneMask(e.target.value),
                         })
                       }
-                      placeholder="(14) 99999-9999"
+                      placeholder="(14) 99730-8626"
                       className="w-full px-3 py-2.5 font-mono text-base text-slate-900 tabular-nums focus:outline-none sm:text-sm"
                     />
                   </div>
@@ -621,403 +606,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              {/* Cloud API / Real-Time Continuity Status */}
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Recebimento Automático de Respostas (WhatsApp Business Cloud API)
-                  </span>
-                  <span
-                    className={`text-xs font-semibold ${
-                      cloudStatus.configured
-                        ? "text-emerald-700"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    {cloudStatus.configured
-                      ? "Conectado (Envio Direto + Webhook)"
-                      : "Modo Híbrido Ativo (WhatsApp Business + Registro)"}
+              {/* WhatsApp Business Guide (No Meta API needed) */}
+              <div className="rounded-xl border border-[#00a884]/25 bg-[#e7fce3]/40 p-4 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="h-4 w-4 shrink-0 text-[#008069]" />
+                  <span className="text-xs font-semibold text-[#111b21]">
+                    Uso 100% gratuito com WhatsApp Business
                   </span>
                 </div>
-                <p className="text-[11px] leading-relaxed text-slate-600">
-                  {cloudStatus.configured
-                    ? `Envio direto pela API Meta ativo dentro do app. Verificação do webhook: ${cloudStatus.webhookConfigured ? "configurada." : "pendente."}`
-                    : "Para liberar o botão \"Enviar Direto (API)\" dentro de cada atendimento (sem abrir o WhatsApp Business externo), confirme que as 3 variáveis abaixo estão salvas no servidor (Vercel > Settings > Environment Variables) e faça um novo Redeploy:"}
+                <ul className="space-y-1.5 text-[11px] leading-relaxed text-slate-700">
+                  <li>
+                    <strong>1. Mensagens enviadas:</strong> ao tocar em{" "}
+                    <em>Abrir no WhatsApp Business</em>, o app já abre a conversa preenchida e salva o envio no histórico automaticamente.
+                  </li>
+                  <li>
+                    <strong>2. Respostas recebidas:</strong> na conversa, toque em{" "}
+                    <em>Registrar resposta</em> para colar a mensagem (ou anexar a foto/print do pastor). O status e a nuvem atualizam na hora.
+                  </li>
+                  <li>
+                    <strong>3. Conversa inteira de uma vez:</strong> use o botão{" "}
+                    <em>Importar conversa</em> no topo do chat e envie o arquivo{" "}
+                    <strong>.txt</strong> exportado do WhatsApp Business (<em>Exportar conversa → Sem mídia</em>).
+                  </li>
+                </ul>
+                <p className="text-[11px] text-slate-500">
+                  O WhatsApp não permite que sites leiam mensagens privadas automaticamente sem API paga; por isso, esse modo mantém tudo gratuito e sem risco para o seu número.
                 </p>
-                {!cloudStatus.configured && (
-                  <div className="space-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px]">
-                    {[
-                      {
-                        label: "WHATSAPP_ACCESS_TOKEN",
-                        ok: Boolean(cloudStatus.hasAccessToken),
-                      },
-                      {
-                        label: "WHATSAPP_PHONE_NUMBER_ID",
-                        ok: Boolean(cloudStatus.hasPhoneNumberId),
-                      },
-                      {
-                        label: "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
-                        ok: Boolean(cloudStatus.webhookConfigured),
-                      },
-                    ].map((row) => (
-                      <div
-                        key={row.label}
-                        className="flex items-center justify-between gap-2"
-                      >
-                        <code className="font-mono text-slate-700">
-                          {row.label}
-                        </code>
-                        <span
-                          className={
-                            row.ok
-                              ? "font-semibold text-emerald-700"
-                              : "font-semibold text-amber-700"
-                          }
-                        >
-                          {row.ok ? "OK" : "Faltando"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {typeof window !== "undefined" && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-                      <span className="text-[11px] font-medium text-slate-500">
-                        URL do Webhook Meta:
-                      </span>
-                      <code className="flex-1 truncate font-mono text-[11px] text-slate-800">
-                        {`${window.location.origin}/api/whatsapp/webhook`}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(
-                              `${window.location.origin}/api/whatsapp/webhook`
-                            );
-                            setCopiedWebhook(true);
-                            window.setTimeout(() => setCopiedWebhook(false), 2000);
-                          } catch {
-                            // ignore clipboard errors
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                      >
-                        {copiedWebhook ? (
-                          <>
-                            <Check className="h-3 w-3 text-emerald-600" />
-                            Copiado
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            Copiar URL
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {window.location.hostname.includes("ais-dev-") && (
-                      <p className="text-[11px] leading-relaxed text-amber-800">
-                        Atenção: este link é apenas da pré-visualização privada (ais-dev). Para a Meta conseguir validar o webhook, clique em <strong>Deploy</strong> (no topo do AI Studio) e cole na Meta a <strong>URL pública do Cloud Run</strong> publicada + <code>/api/whatsapp/webhook</code> (nunca use domínio <code>.ai.studio</code>).
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Meta Delivery Diagnostics & Template Test */}
-                {cloudStatus.configured && (
-                  <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-900">
-                          Diagnóstico de Entrega (Meta)
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          Confira se o número está em modo teste (Sandbox) ou se houve falha de entrega no webhook.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isLoadingDiagnostics}
-                        onClick={async () => {
-                          setIsLoadingDiagnostics(true);
-                          try {
-                            const { ok, data } =
-                              await safeFetchJson<WhatsAppDiagnostics>(
-                                "/api/whatsapp/diagnostics"
-                              );
-                            if (ok) {
-                              setDiagnostics(data);
-                            } else {
-                              setDiagnostics({
-                                ok: false,
-                                error:
-                                  data.error ||
-                                  "Não foi possível consultar o diagnóstico.",
-                                recentStatuses: [],
-                                recentInboxCount: 0,
-                              });
-                            }
-                          } finally {
-                            setIsLoadingDiagnostics(false);
-                          }
-                        }}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap sm:min-h-0"
-                      >
-                        {isLoadingDiagnostics ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Activity className="h-3.5 w-3.5 text-blue-700" />
-                        )}
-                        Verificar Número
-                      </button>
-                    </div>
-
-                    {diagnostics && (
-                      <div className="space-y-2.5 border-t border-slate-100 pt-2.5 text-[11px]">
-                        {diagnostics.ok && diagnostics.phoneNumber ? (
-                          <div className="grid grid-cols-1 gap-1.5 rounded-lg bg-slate-50 p-2.5 sm:grid-cols-2">
-                            <div>
-                              <span className="text-slate-500">Número API:</span>{" "}
-                              <strong className="font-mono text-slate-900">
-                                {diagnostics.phoneNumber.displayPhoneNumber || "—"}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Nome:</span>{" "}
-                              <strong className="text-slate-900">
-                                {diagnostics.phoneNumber.verifiedName || "—"}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Modo:</span>{" "}
-                              <strong
-                                className={
-                                  diagnostics.phoneNumber.accountMode === "SANDBOX"
-                                    ? "text-amber-700"
-                                    : "text-emerald-700"
-                                }
-                              >
-                                {diagnostics.phoneNumber.accountMode === "SANDBOX"
-                                  ? "TESTE (Sandbox — exige números liberados)"
-                                  : diagnostics.phoneNumber.accountMode || "—"}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Qualidade / Status:</span>{" "}
-                              <strong className="text-slate-900">
-                                {diagnostics.phoneNumber.qualityRating || "—"} ·{" "}
-                                {diagnostics.phoneNumber.status || "—"}
-                              </strong>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-red-800">
-                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span>{diagnostics.error}</span>
-                          </div>
-                        )}
-
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <p className="font-semibold text-slate-700">
-                              Últimos retornos de entrega do webhook ({diagnostics.recentStatuses.length}):
-                            </p>
-                            {diagnostics.lastWebhookAt && (
-                              <span className="text-[10px] text-slate-500">
-                                Último evento Meta:{" "}
-                                {new Date(diagnostics.lastWebhookAt).toLocaleString("pt-BR")}
-                              </span>
-                            )}
-                          </div>
-                          {diagnostics.recentStatuses.length === 0 ? (
-                            <p className="text-slate-500">
-                              Nenhum status recebido nesta instância ainda. Envie uma mensagem ou modelo de teste abaixo e clique em "Verificar Número" após alguns segundos (confirme também se o campo <strong>messages</strong> está assinado no Webhook da Meta).
-                            </p>
-                          ) : (
-                            <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
-                              {diagnostics.recentStatuses.map((st) => (
-                                <div
-                                  key={`${st.wamid}-${st.status}`}
-                                  className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-mono text-slate-700 tabular-nums">
-                                      +{st.recipientDigits}
-                                    </span>
-                                    <span
-                                      className={`font-semibold uppercase ${
-                                        st.status === "failed"
-                                          ? "text-red-700"
-                                          : st.status === "delivered" ||
-                                              st.status === "read"
-                                            ? "text-emerald-700"
-                                            : "text-amber-700"
-                                      }`}
-                                    >
-                                      {st.status}
-                                      {st.errorCode ? ` (${st.errorCode})` : ""}
-                                    </span>
-                                  </div>
-                                  {st.errorMessage && (
-                                    <p className="mt-0.5 text-red-700">
-                                      {st.errorMessage}
-                                    </p>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="space-y-1">
-                          <p className="font-semibold text-slate-700">
-                            Últimas mensagens recebidas no webhook ({diagnostics.recentInbox?.length ?? diagnostics.recentInboxCount}):
-                          </p>
-                          {!diagnostics.recentInbox || diagnostics.recentInbox.length === 0 ? (
-                            <p className="text-slate-500">
-                              Nenhuma mensagem recebida nesta instância ainda. Se a pessoa já respondeu, confirme se a chave <strong>Assinar webhooks</strong> (campo <strong>messages</strong>) está ligada na Meta.
-                            </p>
-                          ) : (
-                            <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
-                              {diagnostics.recentInbox.map((msg) => (
-                                <div
-                                  key={msg.id}
-                                  className="rounded border border-slate-200 bg-white px-2.5 py-1.5"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-slate-800">
-                                      {msg.contactName || "Contato"}{" "}
-                                      <span className="font-mono font-normal text-slate-500 tabular-nums">
-                                        +{msg.fromDigits}
-                                      </span>
-                                    </span>
-                                    <span className="text-[10px] text-slate-400">
-                                      {new Date(msg.timestamp || msg.receivedAt).toLocaleString("pt-BR")}
-                                    </span>
-                                  </div>
-                                  <p className="mt-0.5 truncate text-slate-700">
-                                    {msg.text}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Template test sender (bypasses 24h window) */}
-                    <div className="space-y-2 border-t border-slate-100 pt-2.5">
-                      <p className="text-[11px] font-semibold text-slate-800">
-                        Testar entrega com Modelo Aprovado (funciona fora da janela de 24h)
-                      </p>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <input
-                          type="tel"
-                          inputMode="tel"
-                          value={testPhone}
-                          onChange={(e) =>
-                            setTestPhone(formatPhoneMask(e.target.value))
-                          }
-                          placeholder="(14) 99999-9999"
-                          className="min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 font-mono text-base text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={testTemplateName}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setTestTemplateName(val);
-                            if (val.trim() === "hello_world") {
-                              setTestTemplateLang("en_US");
-                            }
-                          }}
-                          placeholder="hello_world"
-                          className="min-h-[42px] rounded-lg border border-slate-200 px-3 py-2 font-mono text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
-                        />
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={testTemplateLang}
-                            onChange={(e) => setTestTemplateLang(e.target.value)}
-                            placeholder="en_US"
-                            className="min-h-[42px] w-20 rounded-lg border border-slate-200 px-2 py-2 font-mono text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:min-h-0 sm:text-xs"
-                          />
-                          <button
-                            type="button"
-                            disabled={
-                              isSendingTest ||
-                              !testPhone.trim() ||
-                              !testTemplateName.trim()
-                            }
-                            onClick={async () => {
-                              setIsSendingTest(true);
-                              setTestResult(null);
-                              try {
-                                const { ok, data } = await safeFetchJson<{
-                                  ok?: boolean;
-                                  waId?: string;
-                                  sentTo?: string;
-                                  messageStatus?: string;
-                                }>(
-                                  "/api/whatsapp/send",
-                                  {
-                                    method: "POST",
-                                    headers: {
-                                      "Content-Type": "application/json",
-                                    },
-                                    body: JSON.stringify({
-                                      toPhone: testPhone,
-                                      templateName: testTemplateName.trim(),
-                                      templateLanguage:
-                                        testTemplateLang.trim() || "en_US",
-                                    }),
-                                  }
-                                );
-                                if (!ok) {
-                                  setTestResult({
-                                    ok: false,
-                                    text:
-                                      data.error ||
-                                      "Falha ao enviar modelo de teste.",
-                                  });
-                                } else {
-                                  setTestResult({
-                                    ok: true,
-                                    text: `Modelo "${testTemplateName.trim()}" aceito pela Meta para +${data.waId || data.sentTo}. Aguarde alguns segundos e clique em "Verificar Número" para confirmar se foi entregue ou recusado.`,
-                                  });
-                                }
-                              } finally {
-                                setIsSendingTest(false);
-                              }
-                            }}
-                            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 sm:min-h-0 whitespace-nowrap"
-                          >
-                            {isSendingTest ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Send className="h-3.5 w-3.5" />
-                            )}
-                            Enviar Teste
-                          </button>
-                        </div>
-                      </div>
-                      {testResult && (
-                        <p
-                          className={`text-[11px] leading-snug ${
-                            testResult.ok
-                              ? "text-emerald-800"
-                              : "text-red-700 font-medium"
-                          }`}
-                        >
-                          {testResult.text}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="flex justify-end border-t border-slate-100 pt-4">
@@ -1030,7 +644,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {activeTab === "templates" && (
             <div className="space-y-5">

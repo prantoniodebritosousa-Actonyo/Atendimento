@@ -33,6 +33,7 @@ import {
   ATENDIMENTO_STATUSES,
   getAtendimentoProgress,
   getStatusDisplayLabel,
+  hasPastorReport,
   type Atendimento,
   type AtendimentoStatus,
   type ChurchDirectoryEntry,
@@ -40,7 +41,6 @@ import {
   type ConversationMessage,
   type PastorOption,
   type SenderConfig,
-  type WhatsAppCloudStatus,
   type WorkflowStep,
 } from "../types";
 import { safeFetchJson } from "../utils/api";
@@ -53,8 +53,6 @@ import {
   resolvePastorContact,
 } from "../utils/blocoBauruSearch";
 import {
-  buildAtendimentoInicialTemplate,
-  buildEncaminhamentoPastorTemplate,
   buildOfficialWhatsappReport,
   buildPastorFollowUpPhotoMessage,
   buildPastorReferralMessage,
@@ -84,7 +82,6 @@ interface AtendimentoWorkspaceProps {
   atendimento: Atendimento;
   directory: ChurchDirectoryEntry[];
   senderConfig: SenderConfig;
-  cloudStatus: WhatsAppCloudStatus;
   onUpdate: (updated: Atendimento) => void;
   onUpdateSenderConfig: (next: SenderConfig) => void;
   onDelete: (id: string) => void;
@@ -92,7 +89,6 @@ interface AtendimentoWorkspaceProps {
   onCreateFresh: () => void;
   onOpenPrintModalForCurrent: () => void;
   onOpenSettings: (tab?: SettingsModalTab) => void;
-  onRefreshInbox?: () => Promise<void>;
   onBackMobile: () => void;
   channelRequest?: { id: number; channel: ConversationChannel } | null;
   onViewingChannelChange?: (info: {
@@ -139,7 +135,6 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   atendimento,
   directory,
   senderConfig,
-  cloudStatus,
   onUpdate,
   onUpdateSenderConfig,
   onDelete,
@@ -147,7 +142,6 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   onCreateFresh,
   onOpenPrintModalForCurrent,
   onOpenSettings,
-  onRefreshInbox,
   onBackMobile,
   channelRequest,
   onViewingChannelChange,
@@ -163,6 +157,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     "referral" | "followup" | "custom"
   >("referral");
   const [mobileChannel, setMobileChannel] = useState<ConversationChannel>("person");
+  const [isChatFocused, setIsChatFocused] = useState(false);
   const [savedTemplateKey, setSavedTemplateKey] = useState<
     "person" | "pastor" | null
   >(null);
@@ -207,7 +202,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     setShowAiReportPanel(false);
     setReportError(null);
     setIsOrganizingReport(false);
+    setIsChatFocused(false);
   }, [atendimento.id]);
+
+  useEffect(() => {
+    if (atendimento.activeStep !== 3) {
+      setIsChatFocused(false);
+    }
+  }, [atendimento.activeStep]);
 
   useEffect(() => {
     setCustomHoursDraft(atendimento.selectedChurch?.serviceHours ?? "");
@@ -660,9 +662,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         [msg]
       );
       const nextStatus: AtendimentoStatus =
-        msg.direction === "outbound" && atendimento.status === "Novo"
-          ? "Em Acolhimento"
-          : atendimento.status;
+        atendimento.status === "Novo" ? "Em Acolhimento" : atendimento.status;
       applySyncedUpdates({
         personThread: nextThread,
         ...(msg.direction === "outbound"
@@ -686,8 +686,16 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
         atendimento.pastorThread ?? [],
         [msg]
       );
-      const nextStatus: AtendimentoStatus =
-        msg.direction === "outbound" && atendimento.status !== "Concluído"
+      const candidate: Atendimento = {
+        ...atendimento,
+        pastorThread: nextThread,
+      };
+      const isFinalized =
+        atendimento.status === "Concluído" ||
+        (msg.direction === "inbound" && hasPastorReport(candidate));
+      const nextStatus: AtendimentoStatus = isFinalized
+        ? "Concluído"
+        : msg.direction === "outbound"
           ? "Pastor Acionado"
           : atendimento.status;
       applySyncedUpdates({
@@ -707,6 +715,59 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             }
           : {}),
         status: nextStatus,
+        reportCustom: false,
+      });
+    }
+  };
+
+  const handleImportThreadMessages = (
+    channel: ConversationChannel,
+    msgs: ConversationMessage[]
+  ) => {
+    if (msgs.length === 0) return;
+    if (channel === "person") {
+      const nextThread = mergeConversationThreads(
+        atendimento.personThread ?? [],
+        msgs
+      );
+      const latestOutbound = [...msgs]
+        .reverse()
+        .find((m) => m.direction === "outbound");
+      applySyncedUpdates({
+        personThread: nextThread,
+        ...(latestOutbound
+          ? { personMessageSentAt: latestOutbound.timestamp }
+          : {}),
+        unreadPersonCount: 0,
+        status:
+          atendimento.status === "Novo" ? "Em Acolhimento" : atendimento.status,
+      });
+    } else {
+      const nextThread = mergeConversationThreads(
+        atendimento.pastorThread ?? [],
+        msgs
+      );
+      const latestOutbound = [...msgs]
+        .reverse()
+        .find((m) => m.direction === "outbound");
+      const candidate: Atendimento = {
+        ...atendimento,
+        pastorThread: nextThread,
+      };
+      const nextStatus: AtendimentoStatus =
+        atendimento.status === "Concluído" || hasPastorReport(candidate)
+          ? "Concluído"
+          : latestOutbound
+            ? "Pastor Acionado"
+            : atendimento.status;
+      applySyncedUpdates({
+        pastorThread: nextThread,
+        ...(latestOutbound
+          ? { pastorMessageSentAt: latestOutbound.timestamp }
+          : {}),
+        unreadPastorCount: 0,
+        status: nextStatus,
+        reportCustom: false,
       });
     }
   };
@@ -744,14 +805,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden bg-[#f0f2f5]">
       {/* Slim WhatsApp-style Workspace Header */}
-      <div className="shrink-0 border-b border-[#e9edef] bg-white px-3 py-2 sm:px-5 sm:py-2.5 pt-safe">
+      <div className="shrink-0 border-b border-[#e9edef] bg-white px-3 py-1.5 sm:px-5 sm:py-2.5 pt-safe">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onBackMobile}
               aria-label="Voltar para lista"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#54656f] hover:bg-[#f0f2f5] lg:hidden"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#54656f] hover:bg-[#f0f2f5] lg:hidden"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -767,7 +828,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   </span>
                 )}
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden">
                 <span
                   className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${progress.badgeClass}`}
                 >
@@ -786,7 +847,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Keep manual status select on desktop or steps 1/4 so mobile chat header stays spacious */}
             <select
               aria-label="Status do atendimento"
               value={atendimento.status}
@@ -795,7 +857,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   status: e.target.value as AtendimentoStatus,
                 })
               }
-              className="min-h-[34px] max-w-[116px] rounded-lg border border-[#d1d7db] bg-white px-2 py-1 text-[11px] font-medium text-[#111b21] focus:border-[#008069] focus:outline-none sm:max-w-none sm:text-xs"
+              className={`${
+                atendimento.activeStep === 3 ? "hidden sm:block" : "block"
+              } min-h-[36px] max-w-[110px] rounded-lg border border-[#d1d7db] bg-white px-2 py-1 text-[11px] font-medium text-[#111b21] focus:border-[#008069] focus:outline-none sm:min-h-[34px] sm:max-w-none sm:text-xs`}
             >
               {ATENDIMENTO_STATUSES.map((st) => (
                 <option key={st} value={st}>
@@ -809,14 +873,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => onDelete(atendimento.id)}
-                  className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
+                  className="min-h-[32px] rounded bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
                 >
                   Excluir
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-[#54656f] hover:bg-white"
+                  className="min-h-[32px] rounded px-2 py-0.5 text-[11px] text-[#54656f] hover:bg-white"
                 >
                   Não
                 </button>
@@ -825,7 +889,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#8696a0] hover:bg-red-50 hover:text-red-600"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#8696a0] hover:bg-red-50 hover:text-red-600 sm:h-8 sm:w-8"
                 title="Excluir atendimento"
                 aria-label="Excluir atendimento"
               >
@@ -835,10 +899,14 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Clean 4-step segmented tabs */}
+        {/* Clean 4-step segmented tabs (auto-hidden on mobile while typing in chat) */}
         <nav
           aria-label="Etapas do atendimento"
-          className="mt-2 grid grid-cols-4 gap-1 sm:gap-1.5"
+          className={`mt-1.5 grid-cols-4 gap-1 sm:mt-2 sm:gap-1.5 ${
+            atendimento.activeStep === 3 && isChatFocused
+              ? "hidden lg:grid"
+              : "grid"
+          }`}
         >
           {STEPS.map((item) => {
             const isActive = atendimento.activeStep === item.step;
@@ -848,7 +916,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 key={item.step}
                 type="button"
                 onClick={() => applySyncedUpdates({ activeStep: item.step })}
-                className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold transition-colors sm:min-h-[36px] sm:px-2 sm:py-1.5 sm:text-xs whitespace-nowrap ${
                   isActive
                     ? "bg-[#008069] text-white"
                     : isDone
@@ -875,8 +943,13 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           })}
         </nav>
 
-        {canArchive && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#00a884]/30 bg-[#e7fce3]/80 px-3 py-2">
+        {/* Hide archive banner on Etapa 4 (already has Guardar button in footer) and on mobile Etapa 3 */}
+        {canArchive && atendimento.activeStep !== 4 && (
+          <div
+            className={`mt-2 items-center justify-between gap-2 rounded-xl border border-[#00a884]/30 bg-[#e7fce3]/80 px-3 py-2 ${
+              atendimento.activeStep === 3 ? "hidden lg:flex" : "flex"
+            }`}
+          >
             <div className="flex min-w-0 items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#008069]" />
               <p className="truncate text-[11px] font-medium text-[#111b21] sm:text-xs">
@@ -889,7 +962,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
               className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#016a57] whitespace-nowrap"
             >
               <Archive className="h-3.5 w-3.5" />
-              Guardar atendimento
+              Guardar
             </button>
           </div>
         )}
@@ -1554,17 +1627,17 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
           {/* ================= ETAPA 3 (Full-screen WhatsApp-like chat, no outer scroll) ================= */}
           {atendimento.activeStep === 3 && (
             <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {/* Quiet 1-line toolbar */}
-              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e9edef] bg-white px-3 py-1.5 text-[11px] text-[#667781] sm:px-5">
+              {/* Quiet 1-line toolbar: desktop only unless no church is chosen on mobile */}
+              <div
+                className={`shrink-0 items-center justify-between gap-2 border-b border-[#e9edef] bg-white px-3 py-1.5 text-[11px] text-[#667781] sm:px-5 ${
+                  !atendimento.selectedChurch && !isChatFocused
+                    ? "flex"
+                    : "hidden lg:flex"
+                }`}
+              >
                 <div className="flex min-w-0 items-center gap-2 truncate">
-                  <span
-                    className={
-                      cloudStatus.configured
-                        ? "font-medium text-[#008069]"
-                        : ""
-                    }
-                  >
-                    {cloudStatus.configured ? "API conectada" : "Modo WA Business"}
+                  <span className="font-medium text-[#008069]">
+                    WhatsApp Business
                   </span>
                   {!atendimento.selectedChurch && (
                     <button
@@ -1576,7 +1649,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="hidden shrink-0 items-center gap-3 lg:flex">
                   <button
                     type="button"
                     onClick={() => onOpenSettings("templates")}
@@ -1594,18 +1667,20 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                 </div>
               </div>
 
-              {/* Mobile-only Pessoa / Pastor Segmented Switcher */}
+              {/* Mobile-only Pessoa / Pastor Segmented Switcher (auto-collapses while typing) */}
               <div
                 role="tablist"
                 aria-label="Selecionar conversa"
-                className="shrink-0 grid grid-cols-2 gap-1 border-b border-[#e9edef] bg-white p-1.5 lg:hidden"
+                className={`shrink-0 grid-cols-2 gap-1 border-b border-[#e9edef] bg-white p-1.5 lg:hidden ${
+                  isChatFocused ? "hidden" : "grid"
+                }`}
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mobileChannel === "person"}
                   onClick={() => setMobileChannel("person")}
-                  className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
                     mobileChannel === "person"
                       ? "bg-[#e7fce3] text-[#008069]"
                       : "text-[#54656f]"
@@ -1624,7 +1699,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   role="tab"
                   aria-selected={mobileChannel === "pastor"}
                   onClick={() => setMobileChannel("pastor")}
-                  className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors ${
                     mobileChannel === "pastor"
                       ? "bg-[#e7fce3] text-[#008069]"
                       : "text-[#54656f]"
@@ -1663,12 +1738,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       personMessageCustom: true,
                     });
                   }}
-                  templatePayload={buildAtendimentoInicialTemplate({
-                    personName: atendimento.personName,
-                  })}
-                  preferTemplateSend={personTemplateKind === "welcome"}
                   whatsAppLink={personWhatsAppLink}
-                  cloudStatus={cloudStatus}
+                  senderNameHint={senderConfig.channelName}
                   quickActions={[
                     {
                       id: "welcome",
@@ -1768,9 +1839,12 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("person", msg, clearDraft)
                   }
+                  onImportMessages={(msgs) =>
+                    handleImportThreadMessages("person", msgs)
+                  }
                   onMarkRead={() => applySyncedUpdates({ unreadPersonCount: 0 })}
-                  onRefreshInbox={onRefreshInbox}
                   onZoomImage={(url) => setZoomImageUrl(url)}
+                  onComposerFocusChange={setIsChatFocused}
                 />
                 </div>
 
@@ -1804,24 +1878,8 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                       pastorMessageCustom: true,
                     });
                   }}
-                  templatePayload={buildEncaminhamentoPastorTemplate({
-                    pastorName: selectedPastorContact?.pastorName,
-                    churchLabel: atendimento.selectedChurch
-                      ? `${atendimento.selectedChurch.church} (${atendimento.selectedChurch.city})`
-                      : undefined,
-                    personName: atendimento.personName,
-                    personPhone: atendimento.personPhone,
-                    locationLabel: [
-                      atendimento.personAddress,
-                      cityNeighborhoodDisplay,
-                    ]
-                      .filter(Boolean)
-                      .join(", "),
-                    summary: atendimento.initialSummary,
-                  })}
-                  preferTemplateSend={pastorTemplateKind === "referral"}
                   whatsAppLink={pastorWhatsAppLink}
-                  cloudStatus={cloudStatus}
+                  senderNameHint={senderConfig.channelName}
                   headerExtra={
                     selectedChurchPastorOptions.length > 1 ? (
                       <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 space-y-1.5">
@@ -1942,9 +2000,12 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onAppendMessage={(msg, clearDraft) =>
                     handleAppendThreadMessage("pastor", msg, clearDraft)
                   }
+                  onImportMessages={(msgs) =>
+                    handleImportThreadMessages("pastor", msgs)
+                  }
                   onMarkRead={() => applySyncedUpdates({ unreadPastorCount: 0 })}
-                  onRefreshInbox={onRefreshInbox}
                   onZoomImage={(url) => setZoomImageUrl(url)}
+                  onComposerFocusChange={setIsChatFocused}
                 />
                 </div>
               </div>
@@ -2061,7 +2122,7 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                           })
                         }
                         aria-label="Texto do relato padrão"
-                        className="custom-scrollbar w-full rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2.5 text-xs leading-relaxed text-[#111b21] shadow-2xs focus:outline-none focus:ring-1 focus:ring-[#008069]"
+                        className="custom-scrollbar w-full rounded-xl rounded-tr-sm bg-[#d9fdd3] px-3 py-2.5 text-[15px] leading-relaxed text-[#111b21] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#008069]/60 sm:text-xs"
                       />
                     </div>
 

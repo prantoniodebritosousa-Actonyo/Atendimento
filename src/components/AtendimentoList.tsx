@@ -146,7 +146,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                     ? "Status da sincronização na nuvem"
                     : "Conectar sincronização na nuvem"
                 }
-                className={`relative inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-lg border transition-colors shrink-0 sm:h-[34px] sm:w-[34px] ${
                   cloudUserEmail
                     ? cloudSyncError
                       ? "border-red-300 bg-red-50 text-red-700"
@@ -207,7 +207,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
               onClick={onNewManual}
               title="Novo atendimento manual"
               aria-label="Novo atendimento manual"
-              className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-2.5 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[#d1d7db] bg-white px-3 text-xs font-semibold text-[#111b21] transition-colors hover:bg-[#f0f2f5] active:bg-[#e9edef] sm:min-h-[34px] sm:px-2.5 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5 text-[#008069]" />
               <span>Novo</span>
@@ -227,11 +227,11 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
         </div>
 
         {/* Clean single-row automatic progress filter tabs */}
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
           <button
             type="button"
             onClick={() => onStatusFilterChange("Todos")}
-            className={`min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-medium transition-colors sm:min-h-[30px] sm:px-2.5 whitespace-nowrap shrink-0 ${
               statusFilter === "Todos"
                 ? "bg-[#e7fce3] text-[#008069]"
                 : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"
@@ -246,7 +246,7 @@ export const AtendimentoList: React.FC<AtendimentoListProps> = ({
                 key={stage.key}
                 type="button"
                 onClick={() => onStatusFilterChange(stage.key)}
-                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors sm:min-h-[30px] sm:px-2.5 whitespace-nowrap shrink-0 ${
                   statusFilter === stage.key
                     ? stage.badgeClass
                     : "text-[#54656f] hover:bg-[#f0f2f5] hover:text-[#111b21]"

@@ -1,31 +1,39 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
-  AlertCircle,
+  ArrowDownLeft,
+  ArrowUpRight,
   Camera,
   Check,
-  CheckCheck,
-  Clock,
+  ChevronDown,
+  ClipboardPaste,
   Copy,
-  Loader2,
-  MapPin,
+  FileUp,
+  ImagePlus,
   Maximize2,
   MessageCircle,
   MessageSquarePlus,
+  MapPin,
   RefreshCw,
   Save,
-  Send,
+  Upload,
+  X,
 } from "lucide-react";
 import type {
   ConversationChannel,
   ConversationMessage,
-  WhatsAppCloudStatus,
 } from "../types";
-import { safeFetchJson } from "../utils/api";
 import {
   formatPhoneWithCountryCode,
+  parseWhatsAppChatExport,
   type WhatsAppLinkInfo,
-  type WhatsAppTemplatePayload,
 } from "../utils/whatsapp";
+import { resizeImageFileToDataUrl } from "./ScreenshotModal";
 
 interface ConversationThreadPanelProps {
   channel: ConversationChannel;
@@ -33,12 +41,12 @@ interface ConversationThreadPanelProps {
   recipientName: string;
   recipientPhone: string;
   missingPhoneHint: string;
+  senderNameHint?: string;
   messages: ConversationMessage[];
   unreadCount: number;
   draftMessage: string;
   onDraftChange: (text: string) => void;
   whatsAppLink: WhatsAppLinkInfo | null;
-  cloudStatus: WhatsAppCloudStatus;
   quickActions: Array<{
     id: string;
     label: string;
@@ -52,12 +60,11 @@ interface ConversationThreadPanelProps {
     msg: ConversationMessage,
     clearDraftAfterSend?: boolean
   ) => void;
+  onImportMessages: (msgs: ConversationMessage[]) => void;
   onMarkRead: () => void;
-  onRefreshInbox?: () => Promise<void>;
   onZoomImage: (dataUrl: string) => void;
+  onComposerFocusChange?: (focused: boolean) => void;
   headerExtra?: React.ReactNode;
-  templatePayload?: WhatsAppTemplatePayload;
-  preferTemplateSend?: boolean;
 }
 
 function formatMessageTime(iso: string): string {
@@ -108,30 +115,109 @@ export const ConversationThreadPanel: React.FC<
   recipientName,
   recipientPhone,
   missingPhoneHint,
+  senderNameHint,
   messages,
   unreadCount,
   draftMessage,
   onDraftChange,
   whatsAppLink,
-  cloudStatus,
   quickActions,
   onSaveAsDefaultTemplate,
   templateSavedFeedback,
   onAppendMessage,
+  onImportMessages,
   onMarkRead,
-  onRefreshInbox,
   onZoomImage,
+  onComposerFocusChange,
   headerExtra,
-  templatePayload,
-  preferTemplateSend = false,
 }) => {
+  const [composerMode, setComposerMode] = useState<"outbound" | "inbound">(
+    "outbound"
+  );
   const [copied, setCopied] = useState(false);
-  const [isSendingApi, setIsSendingApi] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [isComposerFocused, setIsComposerFocused] = useState(false);
+
+  // Inbound reply state (copied from WhatsApp Business + optional photo/print)
+  const [replyText, setReplyText] = useState("");
+  const [replyImageUrl, setReplyImageUrl] = useState<string | null>(null);
+
+  // Bulk WhatsApp chat export/paste importer
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importMyName, setImportMyName] = useState(senderNameHint ?? "");
+  const [importError, setImportError] = useState<string | null>(null);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
+  const replyFileInputRef = useRef<HTMLInputElement>(null);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
+  const outboundTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const inboundTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const blurTimeoutRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    setImportMyName((prev) => prev || senderNameHint || "");
+  }, [senderNameHint]);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimeoutRef.current !== undefined) {
+        window.clearTimeout(blurTimeoutRef.current);
+      }
+      onComposerFocusChange?.(false);
+    };
+  }, [onComposerFocusChange]);
+
+  const handleComposerFocus = () => {
+    if (blurTimeoutRef.current !== undefined) {
+      window.clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = undefined;
+    }
+    setIsComposerFocused(true);
+    onComposerFocusChange?.(true);
+    window.setTimeout(() => {
+      threadEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }, 180);
+  };
+
+  const handleComposerBlur = () => {
+    if (blurTimeoutRef.current !== undefined) {
+      window.clearTimeout(blurTimeoutRef.current);
+    }
+    blurTimeoutRef.current = window.setTimeout(() => {
+      setIsComposerFocused(false);
+      onComposerFocusChange?.(false);
+    }, 140);
+  };
+
+  const dismissComposerKeyboard = () => {
+    outboundTextareaRef.current?.blur();
+    inboundTextareaRef.current?.blur();
+    if (blurTimeoutRef.current !== undefined) {
+      window.clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = undefined;
+    }
+    setIsComposerFocused(false);
+    onComposerFocusChange?.(false);
+  };
+
+  // Auto-grow message textareas so users can always read what they are typing
+  useLayoutEffect(() => {
+    const el =
+      composerMode === "outbound"
+        ? outboundTextareaRef.current
+        : inboundTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxPx = isComposerFocused ? 176 : 116;
+    const minPx = isComposerFocused ? 68 : 48;
+    const nextHeight = Math.max(minPx, Math.min(el.scrollHeight, maxPx));
+    el.style.height = `${nextHeight}px`;
+  }, [draftMessage, replyText, composerMode, isComposerFocused]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({
@@ -140,14 +226,12 @@ export const ConversationThreadPanel: React.FC<
     });
   }, [messages.length]);
 
-  const handleManualRefresh = async () => {
-    if (!onRefreshInbox || isRefreshing) return;
-    setIsRefreshing(true);
-    try {
-      await onRefreshInbox();
-    } finally {
-      window.setTimeout(() => setIsRefreshing(false), 300);
-    }
+  const showTempNotice = (text: string, ms = 2800) => {
+    setSendError(null);
+    setSendNotice(text);
+    window.setTimeout(() => {
+      setSendNotice((prev) => (prev === text ? null : prev));
+    }, ms);
   };
 
   const handleCopyDraft = async () => {
@@ -157,17 +241,34 @@ export const ConversationThreadPanel: React.FC<
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // ignore clipboard errors
+      setSendError("Não foi possível copiar automaticamente. Selecione o texto.");
+    }
+  };
+
+  const handlePasteReply = async () => {
+    setSendError(null);
+    try {
+      if (!navigator.clipboard?.readText) {
+        setSendError(
+          "Toque e segure no campo abaixo para colar a resposta do WhatsApp."
+        );
+        return;
+      }
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        setSendError("Nada copiado ainda. Copie a mensagem no WhatsApp Business.");
+        return;
+      }
+      setReplyText((prev) => (prev.trim() ? `${prev.trim()}\n${clip.trim()}` : clip.trim()));
+    } catch {
+      setSendError(
+        "Permissão de leitura bloqueada. Toque e segure no campo abaixo para colar."
+      );
     }
   };
 
   const makeOutboundMessage = (
-    deliveryMode: ConversationMessage["deliveryMode"],
-    extra?: {
-      wamid?: string;
-      deliveryStatus?: ConversationMessage["deliveryStatus"];
-      recipientWaId?: string;
-    }
+    deliveryMode: ConversationMessage["deliveryMode"]
   ): ConversationMessage => ({
     id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     channel,
@@ -175,106 +276,75 @@ export const ConversationThreadPanel: React.FC<
     text: draftMessage.trim(),
     timestamp: new Date().toISOString(),
     deliveryMode,
-    wamid: extra?.wamid,
-    deliveryStatus: extra?.deliveryStatus,
-    recipientWaId: extra?.recipientWaId,
     senderLabel: "Você",
   });
 
-  const hasRecentInboundWithin24h = messages.some((m) => {
-    if (m.direction !== "inbound") return false;
-    const ts = new Date(m.timestamp).getTime();
-    return Number.isFinite(ts) && Date.now() - ts < 24 * 60 * 60 * 1000;
-  });
-
-  const shouldUseTemplate = Boolean(
-    templatePayload && (preferTemplateSend || !hasRecentInboundWithin24h)
-  );
-
-  const handleSendViaCloudApi = async () => {
-    const cleanText = draftMessage.trim();
-    if ((!cleanText && !shouldUseTemplate) || !recipientPhone.trim()) return;
-    setIsSendingApi(true);
-    setSendError(null);
-    setSendNotice(null);
-    try {
-      const requestBody =
-        shouldUseTemplate && templatePayload
-          ? {
-              toPhone: recipientPhone,
-              templateName: templatePayload.name,
-              templateLanguage: templatePayload.language,
-              templateComponents: templatePayload.components,
-              text: cleanText,
-            }
-          : {
-              toPhone: recipientPhone,
-              text: cleanText,
-            };
-      const { ok, data } = await safeFetchJson<{
-        ok?: boolean;
-        messageId?: string;
-        waId?: string;
-        messageStatus?: string;
-        timestamp?: string;
-      }>("/api/whatsapp/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(requestBody),
-      });
-      if (!ok) {
-        throw new Error(
-          data.error || "Não foi possível enviar pela API do WhatsApp."
-        );
-      }
-      const rawStatus = (data.messageStatus || "accepted").toLowerCase();
-      const initialStatus: ConversationMessage["deliveryStatus"] =
-        rawStatus === "sent" ||
-        rawStatus === "delivered" ||
-        rawStatus === "read" ||
-        rawStatus === "failed"
-          ? rawStatus
-          : "accepted";
-      const recordedMsg = makeOutboundMessage("cloud_api", {
-        wamid: data.messageId,
-        deliveryStatus: initialStatus,
-        recipientWaId: data.waId,
-      });
-      if (shouldUseTemplate && templatePayload && !recordedMsg.text) {
-        recordedMsg.text = `[Modelo ${templatePayload.name}]`;
-      }
-      onAppendMessage(recordedMsg, true);
-      setSendNotice(
-        shouldUseTemplate && templatePayload
-          ? `Modelo "${templatePayload.name}" enviado e registrado na conversa.`
-          : "Enviada e registrada na conversa."
-      );
-      window.setTimeout(() => setSendNotice(null), 3500);
-    } catch (err) {
-      setSendError(
-        err instanceof Error
-          ? err.message
-          : "Erro ao enviar pela API do WhatsApp."
-      );
-    } finally {
-      setIsSendingApi(false);
-    }
+  const handleOpenWhatsAppBusiness = () => {
+    if (!draftMessage.trim()) return;
+    onAppendMessage(makeOutboundMessage("whatsapp_business"), true);
+    showTempNotice("Salva no histórico e aberta no WhatsApp Business.", 3200);
   };
 
   const handleRecordManualOutbound = () => {
     if (!draftMessage.trim()) return;
-    setSendError(null);
     onAppendMessage(makeOutboundMessage("manual_log"), true);
-    setSendNotice("Registrada no histórico.");
-    window.setTimeout(() => setSendNotice(null), 2500);
+    showTempNotice("Envio registrado na conversa.");
   };
 
-  const handleOpenWhatsAppBusiness = () => {
-    if (!draftMessage.trim()) return;
-    setSendError(null);
-    onAppendMessage(makeOutboundMessage("whatsapp_business"), true);
-    setSendNotice("Salva no histórico e aberta no WA Business.");
-    window.setTimeout(() => setSendNotice(null), 3000);
+  const handleSaveInboundReply = () => {
+    const cleanText = replyText.trim();
+    if (!cleanText && !replyImageUrl) return;
+    const inboundMsg: ConversationMessage = {
+      id: `in-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      channel,
+      direction: "inbound",
+      text:
+        cleanText ||
+        (channel === "pastor"
+          ? "[Foto/relato enviado pelo pastor]"
+          : "[Imagem enviada pela pessoa]"),
+      timestamp: new Date().toISOString(),
+      deliveryMode: "whatsapp_business",
+      ...(replyImageUrl ? { imageDataUrl: replyImageUrl } : {}),
+      senderLabel:
+        recipientName.trim() ||
+        (channel === "person" ? "Pessoa Atendida" : "Pastor"),
+    };
+    onAppendMessage(inboundMsg, false);
+    setReplyText("");
+    setReplyImageUrl(null);
+    showTempNotice("Resposta salva na conversa e sincronizada na nuvem.", 3200);
+  };
+
+  const parsedImportMessages = useMemo(() => {
+    if (!importText.trim()) return [];
+    return parseWhatsAppChatExport(importText, {
+      channel,
+      myNameHint: importMyName,
+      contactName: recipientName,
+    });
+  }, [importText, channel, importMyName, recipientName]);
+
+  const importOutboundCount = parsedImportMessages.filter(
+    (m) => m.direction === "outbound"
+  ).length;
+  const importInboundCount = parsedImportMessages.length - importOutboundCount;
+
+  const handleConfirmImport = () => {
+    setImportError(null);
+    if (parsedImportMessages.length === 0) {
+      setImportError(
+        "Não foi possível reconhecer o formato. Use 'Exportar conversa' no WhatsApp Business (.txt) ou cole linhas no formato: 24/12/2026 14:32 - Nome: mensagem."
+      );
+      return;
+    }
+    onImportMessages(parsedImportMessages);
+    setIsImportOpen(false);
+    setImportText("");
+    showTempNotice(
+      `${parsedImportMessages.length} mensagens importadas e sincronizadas na nuvem.`,
+      3500
+    );
   };
 
   const renderQuickIcon = (icon: "refresh" | "map" | "clock" | "camera") => {
@@ -290,55 +360,17 @@ export const ConversationThreadPanel: React.FC<
     }
   };
 
-  const renderDeliveryTick = (msg: ConversationMessage) => {
-    if (msg.direction !== "outbound") return null;
-    if (msg.deliveryMode !== "cloud_api") {
-      return <Check className="h-3 w-3 text-[#667781]" />;
-    }
-    switch (msg.deliveryStatus) {
-      case "read":
-        return (
-          <CheckCheck
-            className="h-3.5 w-3.5 text-[#53bdeb]"
-            aria-label="Lida"
-          />
-        );
-      case "delivered":
-        return (
-          <CheckCheck
-            className="h-3.5 w-3.5 text-[#667781]"
-            aria-label="Entregue"
-          />
-        );
-      case "sent":
-        return (
-          <Check className="h-3 w-3 text-[#667781]" aria-label="Enviada" />
-        );
-      case "failed":
-        return (
-          <AlertCircle
-            className="h-3.5 w-3.5 text-red-600"
-            aria-label="Falha na entrega"
-          />
-        );
-      default:
-        return (
-          <Clock
-            className="h-3 w-3 text-amber-600"
-            aria-label="Aguardando entrega"
-          />
-        );
-    }
-  };
-
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white lg:rounded-2xl lg:border lg:border-[#d1d7db] lg:shadow-xs">
-      {/* WhatsApp-style Chat Header */}
-      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e9edef] bg-[#f0f2f5] px-3 py-2 sm:px-3.5">
+      {/* WhatsApp-style Chat Header (compact on mobile, avoids duplicate Pessoa/Pastor label) */}
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e9edef] bg-[#f0f2f5] px-3 py-1.5 sm:px-3.5 sm:py-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-sm font-semibold text-[#111b21]">
+            <h3 className="hidden truncate text-sm font-semibold text-[#111b21] lg:block">
               {title}
+            </h3>
+            <h3 className="truncate text-[13px] font-semibold text-[#111b21] lg:hidden">
+              {recipientName || (channel === "person" ? "Pessoa" : "Pastor")}
             </h3>
             {unreadCount > 0 && (
               <button
@@ -352,7 +384,9 @@ export const ConversationThreadPanel: React.FC<
             )}
           </div>
           <p className="truncate text-[11px] text-[#667781]">
-            {recipientName || (channel === "person" ? "Pessoa" : "Pastor")} ·{" "}
+            <span className="hidden lg:inline">
+              {recipientName || (channel === "person" ? "Pessoa" : "Pastor")} ·{" "}
+            </span>
             <span className="font-mono tabular-nums">
               {recipientPhone.trim()
                 ? formatPhoneWithCountryCode(recipientPhone)
@@ -361,23 +395,113 @@ export const ConversationThreadPanel: React.FC<
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {onRefreshInbox && (
+        <button
+          type="button"
+          onClick={() => {
+            setImportError(null);
+            setIsImportOpen((prev) => !prev);
+          }}
+          title="Importar conversa exportada do WhatsApp Business"
+          aria-label="Importar conversa do WhatsApp Business"
+          className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap sm:min-h-[32px] sm:px-2 ${
+            isImportOpen
+              ? "border-[#008069] bg-[#e7fce3] text-[#008069]"
+              : "border-[#d1d7db] bg-white text-[#54656f] hover:text-[#111b21]"
+          }`}
+        >
+          <FileUp className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Importar conversa</span>
+          <span className="sm:hidden">Importar</span>
+        </button>
+      </div>
+
+      {/* Inline WhatsApp Business Chat Importer (bounded height so composer stays reachable) */}
+      {isImportOpen && (
+        <div className="custom-scrollbar shrink-0 max-h-[55vh] overflow-y-auto space-y-2 border-b border-[#d1d7db] bg-[#f7f8fa] px-3 py-2.5 text-xs sm:px-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="font-semibold text-[#111b21]">
+                Importar conversa do WhatsApp Business
+              </p>
+              <p className="text-[11px] text-[#667781]">
+                No WhatsApp Business, abra a conversa → <strong>⋮ → Mais → Exportar conversa → Sem mídia</strong> e envie o arquivo <strong>.txt</strong> aqui (ou cole o texto).
+              </p>
+            </div>
             <button
               type="button"
-              onClick={handleManualRefresh}
-              disabled={isRefreshing}
-              title="Atualizar respostas recebidas"
-              aria-label="Atualizar respostas recebidas"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#54656f] transition-colors hover:bg-[#e2e6e9] disabled:opacity-60"
+              onClick={() => setIsImportOpen(false)}
+              className="rounded p-1 text-[#667781] hover:bg-white"
+              aria-label="Fechar importador"
             >
-              <RefreshCw
-                className={`h-4 w-4 ${isRefreshing ? "animate-spin text-[#008069]" : ""}`}
-              />
+              <X className="h-4 w-4" />
             </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              value={importMyName}
+              onChange={(e) => setImportMyName(e.target.value)}
+              placeholder="Seu nome no WhatsApp (ex.: Atendimento Web)"
+              className="min-h-[36px] rounded-lg border border-[#d1d7db] bg-white px-2.5 text-xs text-[#111b21] focus:border-[#008069] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => importFileInputRef.current?.click()}
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-[#d1d7db] bg-white px-3 text-xs font-semibold text-[#008069] hover:bg-[#e7fce3]/60 whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Selecionar arquivo .txt exportado
+            </button>
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept=".txt,text/plain"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const content = await file.text();
+                setImportText(content);
+                setImportError(null);
+                e.target.value = "";
+              }}
+            />
+          </div>
+
+          <textarea
+            rows={3}
+            value={importText}
+            onChange={(e) => {
+              setImportText(e.target.value);
+              setImportError(null);
+            }}
+            placeholder="Ou cole aqui as mensagens exportadas/copiadas do WhatsApp Business..."
+            className="custom-scrollbar w-full rounded-lg border border-[#d1d7db] bg-white px-2.5 py-2 text-[11px] text-[#111b21] focus:border-[#008069] focus:outline-none"
+          />
+
+          {importError && (
+            <p className="text-[11px] font-medium text-red-700">{importError}</p>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-[#54656f]">
+              {parsedImportMessages.length > 0
+                ? `${parsedImportMessages.length} mensagens detectadas (${importOutboundCount} enviadas · ${importInboundCount} recebidas)`
+                : "Nenhuma mensagem detectada ainda."}
+            </span>
+            <button
+              type="button"
+              disabled={parsedImportMessages.length === 0}
+              onClick={handleConfirmImport}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-50 whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Salvar {parsedImportMessages.length > 0 ? parsedImportMessages.length : ""} na conversa
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Optional Pastor Selector */}
       {headerExtra && (
@@ -391,9 +515,9 @@ export const ConversationThreadPanel: React.FC<
         {messages.length === 0 ? (
           <div className="flex h-32 items-center justify-center">
             <div className="rounded-xl bg-white/90 px-4 py-2.5 text-center text-xs text-[#54656f] shadow-2xs">
-              Nenhuma mensagem registrada ainda.
+              Nenhuma mensagem salva ainda.
               <div className="mt-0.5 text-[11px] text-[#667781]">
-                Envie abaixo ou registre respostas recebidas.
+                Envie pelo WhatsApp Business ou salve a resposta recebida abaixo.
               </div>
             </div>
           </div>
@@ -419,7 +543,7 @@ export const ConversationThreadPanel: React.FC<
                   className={`flex ${isOutbound ? "justify-end" : "justify-start"}`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-xl px-3 py-2 text-[13px] shadow-2xs ${
+                    className={`max-w-[90%] rounded-xl px-3 py-2 text-[14px] shadow-2xs sm:max-w-[88%] sm:text-[13px] ${
                       isOutbound
                         ? "rounded-tr-sm bg-[#d9fdd3] text-[#111b21]"
                         : "rounded-tl-sm bg-white text-[#111b21]"
@@ -458,44 +582,10 @@ export const ConversationThreadPanel: React.FC<
                       <span>{getDeliveryModeShort(msg.deliveryMode)}</span>
                       <span>·</span>
                       <span>{formatMessageTime(msg.timestamp)}</span>
-                      {renderDeliveryTick(msg)}
-                    </div>
-
-                    {isOutbound &&
-                      msg.deliveryMode === "cloud_api" &&
-                      msg.deliveryStatus === "failed" && (
-                        <div className="mt-1.5 space-y-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-900">
-                          <p className="font-semibold">
-                            Não entregue
-                            {msg.deliveryErrorCode
-                              ? ` (${msg.deliveryErrorCode})`
-                              : ""}
-                          </p>
-                          <p className="leading-snug text-red-800">
-                            {msg.deliveryError ||
-                              "A Meta recusou ou não conseguiu entregar esta mensagem."}
-                          </p>
-                          {whatsAppLink && (
-                            <a
-                              href={whatsAppLink.url}
-                              target={
-                                whatsAppLink.isNativeScheme
-                                  ? undefined
-                                  : "_blank"
-                              }
-                              rel={
-                                whatsAppLink.isNativeScheme
-                                  ? undefined
-                                  : "noopener noreferrer"
-                              }
-                              className="inline-flex items-center gap-1 font-semibold text-red-900 underline"
-                            >
-                              <MessageCircle className="h-3 w-3" />
-                              Enviar pelo WA Business
-                            </a>
-                          )}
-                        </div>
+                      {isOutbound && (
+                        <Check className="h-3 w-3 text-[#667781]" />
                       )}
+                    </div>
                   </div>
                 </div>
               </React.Fragment>
@@ -505,216 +595,326 @@ export const ConversationThreadPanel: React.FC<
         <div ref={threadEndRef} />
       </div>
 
-      {/* WhatsApp-style Composer (always pinned at bottom of screen) */}
+      {/* WhatsApp Business Composer (Send OR Save Received Reply) */}
       <div className="shrink-0 space-y-1.5 border-t border-[#e9edef] bg-[#f0f2f5] px-2.5 py-2 pb-safe sm:px-3.5 sm:py-2.5">
-        {/* Quick templates row */}
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-          {quickActions.map((act) => (
-            <button
-              key={act.id}
-              type="button"
-              onClick={act.onClick}
-              className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                act.variant === "blue"
-                  ? "bg-[#e7fce3] text-[#008069] hover:bg-[#d1f7c8]"
-                  : "bg-white text-[#54656f] hover:text-[#111b21]"
-              }`}
-            >
-              {renderQuickIcon(act.icon)}
-              {act.label}
-            </button>
-          ))}
+        {/* Top row: mode switch (hides on mobile focus in favor of compact hide-keyboard button) */}
+        <div className={isComposerFocused ? "hidden lg:grid lg:grid-cols-2 lg:gap-1 lg:rounded-xl lg:bg-white/80 lg:p-1" : "grid grid-cols-2 gap-1 rounded-xl bg-white/80 p-1"}>
           <button
             type="button"
-            onClick={onSaveAsDefaultTemplate}
-            title="Salvar texto atual como modelo padrão"
-            className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-              templateSavedFeedback
-                ? "bg-[#e7fce3] text-[#008069]"
-                : "bg-white text-[#54656f] hover:text-[#111b21]"
+            onClick={() => {
+              setComposerMode("outbound");
+              setSendError(null);
+            }}
+            className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-[30px] sm:text-[11px] ${
+              composerMode === "outbound"
+                ? "bg-[#d9fdd3] text-[#008069]"
+                : "text-[#54656f] hover:text-[#111b21]"
             }`}
           >
-            {templateSavedFeedback ? (
-              <>
-                <Check className="h-3 w-3" />
-                Salvo
-              </>
-            ) : (
-              <>
-                <Save className="h-3 w-3" />
-                Padrão
-              </>
-            )}
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Enviar (WA Business)</span>
+            <span className="sm:hidden">Enviar msg</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setComposerMode("inbound");
+              setSendError(null);
+            }}
+            className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap sm:min-h-[30px] sm:text-[11px] ${
+              composerMode === "inbound"
+                ? "bg-white text-[#111b21] shadow-2xs ring-1 ring-[#d1d7db]"
+                : "text-[#54656f] hover:text-[#111b21]"
+            }`}
+          >
+            <ArrowDownLeft className="h-3.5 w-3.5 shrink-0 text-[#008069]" />
+            <span className="hidden sm:inline">Registrar resposta</span>
+            <span className="sm:hidden">Resposta recebida</span>
           </button>
         </div>
 
-        <textarea
-          rows={2}
-          value={draftMessage}
-          onChange={(e) => onDraftChange(e.target.value)}
-          placeholder={
-            channel === "person"
-              ? "Digite a mensagem..."
-              : "Digite para o pastor..."
-          }
-          className="custom-scrollbar w-full resize-none rounded-xl bg-white px-3 py-2 text-base leading-snug text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-1 focus:ring-[#008069] sm:text-xs"
-        />
-
-        {cloudStatus.configured &&
-          recipientPhone.trim() &&
-          (shouldUseTemplate && templatePayload ? (
-            <div className="flex items-center gap-1.5 rounded-lg bg-[#e7fce3] px-2.5 py-1 text-[11px] leading-snug text-[#008069]">
-              <Check className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                Modelo oficial:{" "}
-                <strong className="font-mono">{templatePayload.name}</strong>
-              </span>
-            </div>
-          ) : !hasRecentInboundWithin24h ? (
-            <div className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-900">
-              <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
-              <span>
-                Sem resposta nas últimas 24h: a Meta pode não entregar texto
-                livre pela API. Use <strong>WA Business</strong> se precisar.
-              </span>
-            </div>
-          ) : null)}
-
-        {sendError && (
-          <div className="flex items-start gap-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
-            <span>{sendError}</span>
+        {/* Focused mobile utility bar: quick hide-keyboard so typing & reading stay spacious */}
+        {isComposerFocused && (
+          <div className="flex items-center justify-between gap-2 lg:hidden">
+            <span className="truncate text-[11px] font-semibold text-[#008069]">
+              {composerMode === "outbound"
+                ? "Escrevendo mensagem"
+                : "Registrando resposta recebida"}
+            </span>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={dismissComposerKeyboard}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-[#54656f] shadow-2xs whitespace-nowrap"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+              Fechar teclado
+            </button>
           </div>
         )}
 
-        {sendNotice && (
-          <div className="flex items-center gap-1.5 rounded-lg bg-[#e7fce3] px-2.5 py-1.5 text-[11px] font-medium text-[#008069]">
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>{sendNotice}</span>
-          </div>
-        )}
-
-        {/* Composer Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {cloudStatus.configured && recipientPhone.trim() ? (
-            <>
-              <button
-                type="button"
-                disabled={
-                  isSendingApi || (!draftMessage.trim() && !shouldUseTemplate)
-                }
-                onClick={handleSendViaCloudApi}
-                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-50 whitespace-nowrap"
-              >
-                {isSendingApi ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Enviando...
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-4 w-4" />
-                    Enviar Direto (API)
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={!draftMessage.trim()}
-                onClick={handleCopyDraft}
-                title="Copiar mensagem"
-                aria-label="Copiar mensagem"
-                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-white px-3 text-xs font-medium text-[#54656f] hover:text-[#111b21] disabled:opacity-50 whitespace-nowrap"
-              >
-                {copied ? (
-                  <Check className="h-4 w-4 text-[#008069]" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-                <span className="hidden sm:inline">
-                  {copied ? "Copiada" : "Copiar"}
-                </span>
-              </button>
-              {whatsAppLink && (
-                <a
-                  href={whatsAppLink.url}
-                  target={whatsAppLink.isNativeScheme ? undefined : "_blank"}
-                  rel={
-                    whatsAppLink.isNativeScheme
-                      ? undefined
-                      : "noopener noreferrer"
-                  }
-                  onClick={handleOpenWhatsAppBusiness}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-[#008069] hover:bg-[#e7fce3] whitespace-nowrap"
+        {composerMode === "outbound" ? (
+          <>
+            {/* Quick templates row (collapses while actively typing on mobile) */}
+            <div
+              className={`no-scrollbar flex-nowrap items-center gap-1.5 overflow-x-auto ${
+                isComposerFocused ? "hidden lg:flex" : "flex"
+              }`}
+            >
+              {quickActions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={act.onClick}
+                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors sm:min-h-[28px] sm:px-2 ${
+                    act.variant === "blue"
+                      ? "bg-[#e7fce3] text-[#008069] hover:bg-[#d1f7c8]"
+                      : "bg-white text-[#54656f] hover:text-[#111b21]"
+                  }`}
                 >
-                  <MessageCircle className="h-4 w-4" />
-                  WA
-                </a>
-              )}
-            </>
-          ) : whatsAppLink ? (
-            <>
-              <a
-                href={whatsAppLink.url}
-                target={whatsAppLink.isNativeScheme ? undefined : "_blank"}
-                rel={
-                  whatsAppLink.isNativeScheme
-                    ? undefined
-                    : "noopener noreferrer"
-                }
-                onClick={handleOpenWhatsAppBusiness}
-                className={`inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] whitespace-nowrap ${
-                  !draftMessage.trim() ? "pointer-events-none opacity-50" : ""
+                  {renderQuickIcon(act.icon)}
+                  {act.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={onSaveAsDefaultTemplate}
+                title="Salvar texto atual como modelo padrão"
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors sm:min-h-[28px] sm:px-2 ${
+                  templateSavedFeedback
+                    ? "bg-[#e7fce3] text-[#008069]"
+                    : "bg-white text-[#54656f] hover:text-[#111b21]"
                 }`}
               >
-                <MessageCircle className="h-4 w-4" />
-                {whatsAppLink.buttonLabel}
-              </a>
-              <button
-                type="button"
-                disabled={!draftMessage.trim()}
-                onClick={handleCopyDraft}
-                aria-label="Copiar mensagem"
-                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-white px-3 text-xs font-medium text-[#54656f] hover:text-[#111b21] disabled:opacity-50 whitespace-nowrap"
-              >
-                {copied ? (
-                  <Check className="h-4 w-4 text-[#008069]" />
+                {templateSavedFeedback ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    Salvo
+                  </>
                 ) : (
-                  <Copy className="h-4 w-4" />
+                  <>
+                    <Save className="h-3 w-3" />
+                    Padrão
+                  </>
                 )}
               </button>
+            </div>
+
+            <textarea
+              ref={outboundTextareaRef}
+              rows={2}
+              value={draftMessage}
+              onFocus={handleComposerFocus}
+              onBlur={handleComposerBlur}
+              onChange={(e) => onDraftChange(e.target.value)}
+              placeholder={
+                channel === "person"
+                  ? "Digite a mensagem para enviar..."
+                  : "Digite a mensagem para o pastor..."
+              }
+              className="custom-scrollbar w-full resize-none overflow-y-auto rounded-xl bg-white px-3 py-2.5 text-[16px] leading-relaxed text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-2 focus:ring-[#008069]/60 sm:py-2 sm:text-xs sm:leading-snug"
+            />
+
+            {sendError && (
+              <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
+                {sendError}
+              </p>
+            )}
+
+            {sendNotice && (
+              <div className="flex items-center gap-1.5 rounded-lg bg-[#e7fce3] px-2.5 py-1.5 text-[11px] font-medium text-[#008069]">
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span>{sendNotice}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              {whatsAppLink ? (
+                <>
+                  <a
+                    href={whatsAppLink.url}
+                    target={whatsAppLink.isNativeScheme ? undefined : "_blank"}
+                    rel={
+                      whatsAppLink.isNativeScheme
+                        ? undefined
+                        : "noopener noreferrer"
+                    }
+                    onClick={handleOpenWhatsAppBusiness}
+                    className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-3 py-2 text-xs font-semibold text-white hover:bg-[#016a57] sm:min-h-[42px] sm:px-4 whitespace-nowrap ${
+                      !draftMessage.trim()
+                        ? "pointer-events-none opacity-50"
+                        : ""
+                    }`}
+                  >
+                    <MessageCircle className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline">{whatsAppLink.buttonLabel}</span>
+                    <span className="sm:hidden">Abrir no WA Business</span>
+                  </a>
+                  <button
+                    type="button"
+                    disabled={!draftMessage.trim()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleCopyDraft}
+                    aria-label="Copiar mensagem"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-white text-[#54656f] hover:text-[#111b21] disabled:opacity-50 sm:min-h-[42px] sm:min-w-[42px]"
+                  >
+                    {copied ? (
+                      <Check className="h-4 w-4 text-[#008069]" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!draftMessage.trim()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleRecordManualOutbound}
+                    title="Salvar no histórico sem abrir o WhatsApp"
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-3 text-xs font-semibold text-[#111b21] hover:bg-[#e7fce3] disabled:opacity-50 sm:min-h-[42px] whitespace-nowrap"
+                  >
+                    <Check className="h-4 w-4 text-[#008069]" />
+                    <span className="hidden sm:inline">Registrar</span>
+                    <span className="sm:hidden">Salvar</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={!draftMessage.trim()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleCopyDraft}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#111b21] disabled:opacity-50 sm:min-h-[42px] whitespace-nowrap"
+                  >
+                    {copied ? (
+                      <Check className="h-4 w-4 text-[#008069]" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                    {copied ? "Copiada" : "Copiar"}
+                  </button>
+                  <span className="flex-1 truncate text-center text-[11px] font-medium text-[#667781]">
+                    {missingPhoneHint}
+                  </span>
+                </>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Inbound reply helper actions */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={!draftMessage.trim()}
-                onClick={handleRecordManualOutbound}
-                title="Registrar envio no histórico"
-                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-white px-3 text-xs font-medium text-[#111b21] hover:bg-[#e7fce3] disabled:opacity-50 whitespace-nowrap"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handlePasteReply()}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#008069] hover:bg-[#e7fce3] sm:min-h-[28px] whitespace-nowrap"
               >
-                <Check className="h-4 w-4 text-[#008069]" />
-                Registrar
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                Colar do WhatsApp
               </button>
-            </>
-          ) : (
-            <>
               <button
                 type="button"
-                disabled={!draftMessage.trim()}
-                onClick={handleCopyDraft}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#111b21] disabled:opacity-50 whitespace-nowrap"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => replyFileInputRef.current?.click()}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-[#54656f] hover:text-[#111b21] sm:min-h-[28px] whitespace-nowrap"
               >
-                {copied ? (
-                  <Check className="h-4 w-4 text-[#008069]" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-                {copied ? "Copiada" : "Copiar"}
+                <ImagePlus className="h-3.5 w-3.5 text-[#008069]" />
+                {replyImageUrl ? "Trocar foto/print" : "Anexar foto/print"}
               </button>
-              <span className="flex-1 text-center text-[11px] font-medium text-[#667781]">
-                {missingPhoneHint}
-              </span>
-            </>
-          )}
-        </div>
+              <input
+                ref={replyFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const dataUrl = await resizeImageFileToDataUrl(file);
+                  setReplyImageUrl(dataUrl);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+
+            {replyImageUrl && (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-1.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <img
+                    src={replyImageUrl}
+                    alt="Foto anexada"
+                    className="h-10 w-10 rounded-lg object-cover"
+                  />
+                  <span className="truncate text-[11px] font-medium text-[#111b21]">
+                    Foto/print pronto para salvar na conversa
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyImageUrl(null)}
+                  className="rounded-full p-1 text-[#667781] hover:bg-[#f0f2f5]"
+                  aria-label="Remover foto"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <textarea
+              ref={inboundTextareaRef}
+              rows={2}
+              value={replyText}
+              onFocus={handleComposerFocus}
+              onBlur={handleComposerBlur}
+              onChange={(e) => setReplyText(e.target.value)}
+              onPaste={async (e) => {
+                const items = e.clipboardData?.items;
+                if (!items) return;
+                for (const item of items) {
+                  if (item.type.startsWith("image/")) {
+                    const blob = item.getAsFile();
+                    if (blob) {
+                      e.preventDefault();
+                      const dataUrl = await resizeImageFileToDataUrl(blob);
+                      setReplyImageUrl(dataUrl);
+                      return;
+                    }
+                  }
+                }
+              }}
+              placeholder={
+                channel === "person"
+                  ? "Cole aqui a resposta que a pessoa mandou no WhatsApp..."
+                  : "Cole aqui o relato ou resposta do pastor..."
+              }
+              className="custom-scrollbar w-full resize-none overflow-y-auto rounded-xl bg-white px-3 py-2.5 text-[16px] leading-relaxed text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-2 focus:ring-[#008069]/60 sm:py-2 sm:text-xs sm:leading-snug"
+            />
+
+            {sendError && (
+              <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
+                {sendError}
+              </p>
+            )}
+
+            {sendNotice && (
+              <div className="flex items-center gap-1.5 rounded-lg bg-[#e7fce3] px-2.5 py-1.5 text-[11px] font-medium text-[#008069]">
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span>{sendNotice}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={!replyText.trim() && !replyImageUrl}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleSaveInboundReply}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016a57] disabled:opacity-50 sm:min-h-[42px] whitespace-nowrap"
+            >
+              <Check className="h-4 w-4" />
+              Salvar resposta recebida
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

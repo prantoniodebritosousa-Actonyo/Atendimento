@@ -58,10 +58,11 @@ export interface MessageTemplates {
 }
 
 export interface SenderConfig {
-  channelName: string; // Ex: Plantão Acolhimento Bloco Bauru
-  senderWhatsapp: string; // Ex: (14) 99999-9999
+  channelName: string; // Ex: Atendimento Web
+  senderWhatsapp: string; // Ex: (14) 99730-8626
   signature: string; // Assinatura padrão opcional
   whatsappAppMode?: WhatsAppAppMode; // Padrão: "business"
+  avatarUrl?: string; // Foto de perfil exibida no app
   templates?: MessageTemplates;
 }
 

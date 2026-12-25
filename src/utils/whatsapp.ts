@@ -378,6 +378,11 @@ export function buildWhatsAppShareUrl(
   return buildWhatsAppShareLink(message, mode).url;
 }
 
+export function buildPublicWhatsAppUrl(phone: string): string {
+  const digits = normalizePhoneDigits(phone);
+  return digits.length >= 10 ? `https://wa.me/${digits}` : "";
+}
+
 function appendSignature(body: string, signature?: string): string {
   const sig = signature?.trim();
   if (!sig) return body;
@@ -453,9 +458,7 @@ export function buildPersonWelcomeMessage(params: {
     nome: name,
     igreja: churchLabel,
     cidade: cityLabel,
-    atendente:
-      params.senderConfig.channelName.trim() ||
-      "Plantão Atendimento Bloco Bauru",
+    atendente: params.senderConfig.channelName.trim() || "Atendimento Web",
   });
 
   return appendSignature(body, params.senderConfig.signature);
@@ -993,3 +996,172 @@ export function buildPastorFollowUpPhotoMessage(params: {
   return appendSignature(body, params.senderConfig.signature);
 }
 
+function simpleStableHash(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function parseWhatsAppDateToIso(
+  datePart: string,
+  timePart: string
+): string {
+  const cleanDate = datePart.trim();
+  const cleanTime = timePart.trim();
+  const dMatch = cleanDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  const tMatch = cleanTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!dMatch || !tMatch) {
+    return new Date().toISOString();
+  }
+  const day = Number(dMatch[1]);
+  const month = Number(dMatch[2]) - 1;
+  let year = Number(dMatch[3]);
+  if (year < 100) year += 2000;
+  const hour = Number(tMatch[1]);
+  const minute = Number(tMatch[2]);
+  const second = Number(tMatch[3] || "0");
+  const dt = new Date(year, month, day, hour, minute, second);
+  return Number.isNaN(dt.getTime())
+    ? new Date().toISOString()
+    : dt.toISOString();
+}
+
+function normalizeSenderKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Interpreta conversas copiadas ou exportadas (.txt) do WhatsApp Business
+ * nos formatos Android (`DD/MM/AAAA HH:MM - Nome: texto`) e iOS (`[DD/MM/AAAA, HH:MM:SS] Nome: texto`),
+ * gerando IDs estáveis para não duplicar mensagens já importadas.
+ */
+export function parseWhatsAppChatExport(
+  rawText: string,
+  options: {
+    channel: "person" | "pastor";
+    myNameHint?: string;
+    contactName?: string;
+  }
+): ConversationMessage[] {
+  const text = rawText.replace(/\r\n/g, "\n").replace(/\u200e|\u200f/g, "");
+  const lines = text.split("\n");
+
+  const headerRegexes = [
+    // iOS: [24/12/2026, 14:32:10] Nome: mensagem
+    /^\[(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)\]\s+([^:]+):\s*(.*)$/,
+    // Android: 24/12/2026 14:32 - Nome: mensagem
+    /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–]\s*([^:]+):\s*(.*)$/,
+  ];
+
+  interface RawParsed {
+    timestamp: string;
+    sender: string;
+    body: string;
+  }
+
+  const parsedItems: RawParsed[] = [];
+
+  for (const line of lines) {
+    let matched: RegExpMatchArray | null = null;
+    for (const rx of headerRegexes) {
+      matched = line.match(rx);
+      if (matched) break;
+    }
+
+    if (matched) {
+      const [, datePart, timePart, senderRaw, bodyStart] = matched;
+      const sender = senderRaw.trim();
+      const body = (bodyStart ?? "").trim();
+      if (
+        /criptografia de ponta a ponta|end-to-end encrypted|mensagens e chamadas/i.test(
+          body
+        )
+      ) {
+        continue;
+      }
+      parsedItems.push({
+        timestamp: parseWhatsAppDateToIso(datePart, timePart),
+        sender,
+        body,
+      });
+    } else if (parsedItems.length > 0) {
+      const trimmed = line.trim();
+      // Ignora avisos de sistema sem remetente
+      if (
+        /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+\d{1,2}:\d{2}/.test(trimmed) &&
+        /criptografia|alterou o código|criou o grupo|adicionou/i.test(trimmed)
+      ) {
+        continue;
+      }
+      parsedItems[parsedItems.length - 1].body +=
+        parsedItems[parsedItems.length - 1].body ? `\n${line}` : line;
+    }
+  }
+
+  const myHintNorm = normalizeSenderKey(options.myNameHint ?? "");
+  const contactNorm = normalizeSenderKey(options.contactName ?? "");
+  const commonSelfNames = [
+    "voce",
+    "you",
+    "eu",
+    "me",
+    "atendente",
+    "atendimento",
+    "atendimento web",
+    "plantao",
+  ];
+
+  const isOutboundSender = (sender: string): boolean => {
+    const sNorm = normalizeSenderKey(sender);
+    if (!sNorm) return false;
+    if (
+      contactNorm &&
+      contactNorm.length >= 3 &&
+      (sNorm === contactNorm ||
+        sNorm.includes(contactNorm) ||
+        contactNorm.includes(sNorm))
+    ) {
+      return false;
+    }
+    if (
+      myHintNorm &&
+      myHintNorm.length >= 2 &&
+      (sNorm === myHintNorm ||
+        sNorm.includes(myHintNorm) ||
+        myHintNorm.includes(sNorm))
+    ) {
+      return true;
+    }
+    return commonSelfNames.some((alias) => sNorm === alias);
+  };
+
+  return parsedItems
+    .filter((item) => item.body.trim().length > 0)
+    .map((item, idx) => {
+      const outbound = isOutboundSender(item.sender);
+      const cleanBody = item.body.trim();
+      const stableId = `waexp-${options.channel}-${simpleStableHash(
+        `${item.timestamp}|${item.sender}|${cleanBody.slice(0, 120)}`
+      )}-${idx}`;
+      return {
+        id: stableId,
+        channel: options.channel,
+        direction: outbound ? "outbound" : "inbound",
+        text: cleanBody,
+        timestamp: item.timestamp,
+        deliveryMode: "whatsapp_business",
+        senderLabel: outbound
+          ? "Você"
+          : item.sender ||
+            options.contactName?.trim() ||
+            (options.channel === "person" ? "Pessoa" : "Pastor"),
+      };
+    });
+}
