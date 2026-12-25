@@ -12,11 +12,7 @@ import {
 } from "../types";
 import { buildGoogleMapsUrl, resolvePastorContact } from "./blocoBauruSearch";
 
-export const DEFAULT_PERSON_WELCOME_TEMPLATE = `Olá, {nome}, tudo bem?
-
-Eu me chamo Carina e sou uma das voluntárias que prestam atendimento às pessoas que desejam apoio emocional no Estado de São Paulo.
-
-Você entrou em contato conosco por meio de uma das nossas postagens no Instagram ou Facebook, correto?`;
+export const DEFAULT_PERSON_WELCOME_TEMPLATE = `Olá, boa tarde, me chamo Carina sou uma das voluntárias que presta atendimento àqueles que desejam um apoio emocional no Estado de São Paulo. Você entrou em contato conosco através de uma das nossas postagens do Instagram/ Facebook, correto?`;
 
 export const DEFAULT_PERSON_CHURCH_ADDRESS_TEMPLATE = `Olá, {nome}, tudo bem?
 
@@ -47,7 +43,7 @@ Estamos encaminhando um atendimento do Bloco Bauru para a {igreja}:
 A pessoa já recebeu o endereço da igreja e foi orientada a procurar o senhor. O senhor já pode entrar em contato para combinar o melhor horário para o atendimento.
 Peço que me envie uma foto e o relato do atendimento para registrarmos no sistema. Agradecemos!`;
 
-export const DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE = `Olá, {pastor}, a paz!
+export const DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE = `Olá, {pastor}, tudo bem?
 
 Passando para confirmar se o senhor já conseguiu falar ou atender {nome}{igreja}.
 Assim que o atendimento for realizado, por favor nos envie aqui a foto e um breve relato para registrarmos no sistema. Obrigada!`;
@@ -183,15 +179,63 @@ export function buildEncaminhamentoPastorTemplate(params: {
   };
 }
 
+const LEGACY_PERSON_WELCOME_NORM =
+  "ola nome tudo bem eu me chamo carina e sou uma das voluntarias que prestam atendimento as pessoas que desejam apoio emocional no estado de sao paulo voce entrou em contato conosco por meio de uma das nossas postagens no instagram ou facebook correto";
+
+const LEGACY_PASTOR_FOLLOWUP_NORM =
+  "ola pastor a paz passando para confirmar se o senhor ja conseguiu falar ou atender nome igreja assim que o atendimento for realizado por favor nos envie aqui a foto e um breve relato para registrarmos no sistema obrigada";
+
+function normalizeTemplateForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripPastorAPazGreeting(text: string): string {
+  return text
+    .replace(/,\s*a\s+paz\s*[!.,;]*/gi, ", tudo bem?")
+    .replace(/\ba\s+paz\s*[!.,;]*\s*/gi, "")
+    .replace(/,\s*,/g, ",")
+    .trim();
+}
+
 export function resolveEffectiveTemplates(
   senderConfig?: Partial<SenderConfig>
 ): Required<MessageTemplates> {
   const custom = senderConfig?.templates;
+
+  const rawWelcome =
+    typeof custom?.personWelcome === "string" ? custom.personWelcome.trim() : "";
+  const personWelcome =
+    rawWelcome &&
+    normalizeTemplateForMatch(rawWelcome) !== LEGACY_PERSON_WELCOME_NORM
+      ? custom!.personWelcome!
+      : DEFAULT_PERSON_WELCOME_TEMPLATE;
+
+  const rawPastorReferral =
+    typeof custom?.pastorReferral === "string"
+      ? custom.pastorReferral.trim()
+      : "";
+  const pastorReferral = rawPastorReferral
+    ? stripPastorAPazGreeting(custom!.pastorReferral!)
+    : DEFAULT_PASTOR_REFERRAL_TEMPLATE;
+
+  const rawPastorFollowUp =
+    typeof custom?.pastorFollowUpPhoto === "string"
+      ? custom.pastorFollowUpPhoto.trim()
+      : "";
+  const pastorFollowUpPhoto =
+    rawPastorFollowUp &&
+    normalizeTemplateForMatch(rawPastorFollowUp) !== LEGACY_PASTOR_FOLLOWUP_NORM
+      ? stripPastorAPazGreeting(custom!.pastorFollowUpPhoto!)
+      : DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE;
+
   return {
-    personWelcome:
-      typeof custom?.personWelcome === "string" && custom.personWelcome.trim()
-        ? custom.personWelcome
-        : DEFAULT_PERSON_WELCOME_TEMPLATE,
+    personWelcome,
     personChurchAddress:
       typeof custom?.personChurchAddress === "string" &&
       custom.personChurchAddress.trim()
@@ -202,15 +246,8 @@ export function resolveEffectiveTemplates(
       custom.personConfirmTime.trim()
         ? custom.personConfirmTime
         : DEFAULT_PERSON_CONFIRM_TIME_TEMPLATE,
-    pastorReferral:
-      typeof custom?.pastorReferral === "string" && custom.pastorReferral.trim()
-        ? custom.pastorReferral
-        : DEFAULT_PASTOR_REFERRAL_TEMPLATE,
-    pastorFollowUpPhoto:
-      typeof custom?.pastorFollowUpPhoto === "string" &&
-      custom.pastorFollowUpPhoto.trim()
-        ? custom.pastorFollowUpPhoto
-        : DEFAULT_PASTOR_FOLLOWUP_PHOTO_TEMPLATE,
+    pastorReferral,
+    pastorFollowUpPhoto,
   };
 }
 

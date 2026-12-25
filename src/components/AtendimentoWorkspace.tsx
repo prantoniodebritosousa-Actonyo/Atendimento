@@ -801,6 +801,37 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
     }
   };
 
+  const handleDeleteThreadMessage = (
+    channel: ConversationChannel,
+    messageId: string
+  ) => {
+    const latest = atendimentoRef.current;
+    if (channel === "person") {
+      const nextThread = (latest.personThread ?? []).filter(
+        (m) => m.id !== messageId
+      );
+      const latestOutbound = [...nextThread]
+        .reverse()
+        .find((m) => m.direction === "outbound");
+      applySyncedUpdates({
+        personThread: nextThread,
+        personMessageSentAt: latestOutbound?.timestamp,
+      });
+    } else {
+      const nextThread = (latest.pastorThread ?? []).filter(
+        (m) => m.id !== messageId
+      );
+      const latestOutbound = [...nextThread]
+        .reverse()
+        .find((m) => m.direction === "outbound");
+      applySyncedUpdates({
+        pastorThread: nextThread,
+        pastorMessageSentAt: latestOutbound?.timestamp,
+        reportCustom: false,
+      });
+    }
+  };
+
   const handleImportThreadMessages = (
     channel: ConversationChannel,
     msgs: ConversationMessage[]
@@ -1923,6 +1954,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   onImportMessages={(msgs) =>
                     handleImportThreadMessages("person", msgs)
                   }
+                  onDeleteMessage={(messageId) =>
+                    handleDeleteThreadMessage("person", messageId)
+                  }
                   onMarkRead={() => applySyncedUpdates({ unreadPersonCount: 0 })}
                   onZoomImage={(url) => setZoomImageUrl(url)}
                   onComposerFocusChange={setIsChatFocused}
@@ -2067,6 +2101,9 @@ export const AtendimentoWorkspace: React.FC<AtendimentoWorkspaceProps> = ({
                   }}
                   onImportMessages={(msgs) =>
                     handleImportThreadMessages("pastor", msgs)
+                  }
+                  onDeleteMessage={(messageId) =>
+                    handleDeleteThreadMessage("pastor", messageId)
                   }
                   onMarkRead={() => applySyncedUpdates({ unreadPastorCount: 0 })}
                   onZoomImage={(url) => setZoomImageUrl(url)}

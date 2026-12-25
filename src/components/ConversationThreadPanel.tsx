@@ -18,6 +18,7 @@ import {
   MessageCircle,
   MessageSquarePlus,
   RefreshCw,
+  Trash2,
   X,
 } from "lucide-react";
 import type {
@@ -59,6 +60,7 @@ interface ConversationThreadPanelProps {
     clearDraftAfterSend?: boolean
   ) => void;
   onImportMessages: (msgs: ConversationMessage[]) => void;
+  onDeleteMessage?: (messageId: string) => void;
   onClearDraftIfMatches?: (expectedText: string) => void;
   onMarkRead: () => void;
   onZoomImage: (dataUrl: string) => void;
@@ -144,6 +146,7 @@ export const ConversationThreadPanel: React.FC<
   activeQuickActionId = null,
   onAppendMessage,
   onImportMessages,
+  onDeleteMessage,
   onClearDraftIfMatches,
   onMarkRead,
   onZoomImage,
@@ -162,6 +165,10 @@ export const ConversationThreadPanel: React.FC<
   const [replyImageUrl, setReplyImageUrl] = useState<string | null>(null);
   const [isReadingPrint, setIsReadingPrint] = useState(false);
 
+  // Long-press delete confirmation state (sent messages)
+  const [selectedDeleteMsg, setSelectedDeleteMsg] =
+    useState<ConversationMessage | null>(null);
+
   const threadEndRef = useRef<HTMLDivElement>(null);
   const printInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -170,7 +177,17 @@ export const ConversationThreadPanel: React.FC<
   const blurTimeoutRef = useRef<number | undefined>(undefined);
   const noticeTimeoutRef = useRef<number | undefined>(undefined);
   const draftClearTimeoutRef = useRef<number | undefined>(undefined);
+  const longPressTimerRef = useRef<number | undefined>(undefined);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const composerInteractingRef = useRef(false);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== undefined) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = undefined;
+    }
+    longPressStartRef.current = null;
+  };
 
   useEffect(() => {
     return () => {
@@ -183,6 +200,7 @@ export const ConversationThreadPanel: React.FC<
       if (draftClearTimeoutRef.current !== undefined) {
         window.clearTimeout(draftClearTimeoutRef.current);
       }
+      clearLongPressTimer();
       onComposerFocusChange?.(false);
     };
   }, [onComposerFocusChange]);
@@ -535,9 +553,76 @@ export const ConversationThreadPanel: React.FC<
                   className={`flex ${isOutbound ? "justify-end" : "justify-start"}`}
                 >
                   <div
+                    onPointerDown={
+                      isOutbound && onDeleteMessage
+                        ? (e) => {
+                            if (e.pointerType === "mouse" && e.button !== 0) {
+                              return;
+                            }
+                            clearLongPressTimer();
+                            longPressStartRef.current = {
+                              x: e.clientX,
+                              y: e.clientY,
+                            };
+                            longPressTimerRef.current = window.setTimeout(() => {
+                              longPressTimerRef.current = undefined;
+                              try {
+                                navigator.vibrate?.(20);
+                              } catch {
+                                // vibration unsupported
+                              }
+                              setSelectedDeleteMsg(msg);
+                            }, 520);
+                          }
+                        : undefined
+                    }
+                    onPointerMove={
+                      isOutbound && onDeleteMessage
+                        ? (e) => {
+                            if (!longPressStartRef.current) return;
+                            const dx = Math.abs(
+                              e.clientX - longPressStartRef.current.x
+                            );
+                            const dy = Math.abs(
+                              e.clientY - longPressStartRef.current.y
+                            );
+                            if (dx > 10 || dy > 10) {
+                              clearLongPressTimer();
+                            }
+                          }
+                        : undefined
+                    }
+                    onPointerUp={
+                      isOutbound && onDeleteMessage
+                        ? clearLongPressTimer
+                        : undefined
+                    }
+                    onPointerCancel={
+                      isOutbound && onDeleteMessage
+                        ? clearLongPressTimer
+                        : undefined
+                    }
+                    onPointerLeave={
+                      isOutbound && onDeleteMessage
+                        ? clearLongPressTimer
+                        : undefined
+                    }
+                    onContextMenu={
+                      isOutbound && onDeleteMessage
+                        ? (e) => {
+                            e.preventDefault();
+                            clearLongPressTimer();
+                            setSelectedDeleteMsg(msg);
+                          }
+                        : undefined
+                    }
                     className={`max-w-[90%] rounded-xl px-2.5 py-1.5 text-[14px] shadow-2xs sm:max-w-[88%] sm:text-[13px] ${
                       isOutbound
-                        ? "rounded-tr-sm bg-[#d9fdd3] text-[#111b21]"
+                        ? `select-none touch-manipulation rounded-tr-sm bg-[#d9fdd3] text-[#111b21] ${
+                            selectedDeleteMsg?.id === msg.id
+                              ? "ring-2 ring-red-400"
+                              : ""
+                          }`
                         : "rounded-tl-sm bg-white text-[#111b21]"
                     }`}
                   >
@@ -584,6 +669,50 @@ export const ConversationThreadPanel: React.FC<
         )}
         <div ref={threadEndRef} />
       </div>
+
+      {/* Long-press Delete Confirmation Modal (non-native, mobile-friendly) */}
+      {selectedDeleteMsg && onDeleteMessage && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-3 sm:items-center"
+          onClick={() => setSelectedDeleteMsg(null)}
+        >
+          <div
+            className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-4 shadow-xl pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h4 className="text-sm font-semibold text-[#111b21]">
+                Apagar mensagem enviada?
+              </h4>
+              <p className="line-clamp-2 rounded-lg bg-[#d9fdd3]/70 px-2.5 py-1.5 text-xs text-[#111b21]">
+                {selectedDeleteMsg.text}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedDeleteMsg(null)}
+                className="inline-flex min-h-[40px] flex-1 items-center justify-center rounded-xl bg-[#f0f2f5] px-3 text-xs font-semibold text-[#54656f] hover:bg-[#e9edef]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = selectedDeleteMsg.id;
+                  setSelectedDeleteMsg(null);
+                  onDeleteMessage(id);
+                  showTempNotice("Mensagem apagada.", 2400);
+                }}
+                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Apagar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Compact Composer */}
       <div
